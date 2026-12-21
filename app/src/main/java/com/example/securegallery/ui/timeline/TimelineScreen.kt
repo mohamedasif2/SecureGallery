@@ -4,9 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -379,24 +376,20 @@ fun TimelineScreen(
                         }
 
                         // Synced Date / Month / Year floating bubble
-                        AnimatedVisibility(
-                            visible = showBubble && currentDateLabel.isNotBlank(),
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset {
-                                    IntOffset(
-                                        x = -with(density) { 40.dp.roundToPx() },
-                                        y = (activeFraction * usableHeightPx).roundToInt()
-                                    )
-                                }
-                        ) {
+                        if (showBubble && currentDateLabel.isNotBlank()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.inverseSurface,
                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                                 shape = RoundedCornerShape(999.dp),
-                                shadowElevation = 4.dp
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset {
+                                        IntOffset(
+                                            x = -with(density) { 40.dp.roundToPx() },
+                                            y = (activeFraction * usableHeightPx).roundToInt()
+                                        )
+                                    }
                             ) {
                                 Text(
                                     text = currentDateLabel,
