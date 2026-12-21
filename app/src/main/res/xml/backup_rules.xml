@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="vault/" />
+    <exclude domain="sharedpref" path="secure_gallery_tink_keyset.xml" />
+    <exclude domain="database" path="secure_gallery.db" />
+</full-backup-content>
+
