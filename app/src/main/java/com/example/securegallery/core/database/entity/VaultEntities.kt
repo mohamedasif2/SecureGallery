@@ -5,8 +5,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.securegallery.domain.model.DateSource
+import com.example.securegallery.domain.model.IntruderLog
 import com.example.securegallery.domain.model.VaultAlbum
 import com.example.securegallery.domain.model.VaultItem
+import com.example.securegallery.domain.model.VaultTier
 
 @Entity(tableName = "vault_albums")
 data class VaultAlbumEntity(
@@ -23,7 +25,8 @@ data class VaultAlbumEntity(
     tableName = "vault_items",
     indices = [
         Index(value = ["vault_album_id"]),
-        Index(value = ["effective_date"])
+        Index(value = ["effective_date"]),
+        Index(value = ["vault_tier"])
     ]
 )
 data class VaultItemEntity(
@@ -32,6 +35,8 @@ data class VaultItemEntity(
     val vaultId: String,
     @ColumnInfo(name = "vault_album_id")
     val vaultAlbumId: String,
+    @ColumnInfo(name = "vault_tier", defaultValue = "'REAL'")
+    val vaultTier: String = VaultTier.REAL.name,
     @ColumnInfo(name = "original_media_id")
     val originalMediaId: Long,
     @ColumnInfo(name = "original_album_name")
@@ -69,7 +74,33 @@ data class VaultItemEntity(
     @ColumnInfo(name = "encrypted_file_path")
     val encryptedFilePath: String,
     @ColumnInfo(name = "locked_at")
-    val lockedAt: Long
+    val lockedAt: Long,
+    @ColumnInfo(name = "is_intruder_log", defaultValue = "0")
+    val isIntruderLog: Boolean = false
+)
+
+@Entity(
+    tableName = "intruder_logs",
+    indices = [
+        Index(value = ["timestamp"])
+    ]
+)
+data class IntruderLogEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "timestamp")
+    val timestamp: Long,
+    @ColumnInfo(name = "attempt_count")
+    val attemptCount: Int,
+    @ColumnInfo(name = "auth_type")
+    val authType: String,
+    @ColumnInfo(name = "encrypted_photo_path")
+    val encryptedPhotoPath: String?,
+    @ColumnInfo(name = "latitude")
+    val latitude: Double?,
+    @ColumnInfo(name = "longitude")
+    val longitude: Double?
 )
 
 data class VaultAlbumSummaryTuple(
@@ -91,6 +122,7 @@ fun VaultAlbumSummaryTuple.toDomain(): VaultAlbum = VaultAlbum(
 fun VaultItemEntity.toDomain(): VaultItem = VaultItem(
     vaultId = vaultId,
     vaultAlbumId = vaultAlbumId,
+    vaultTier = runCatching { VaultTier.valueOf(vaultTier) }.getOrDefault(VaultTier.REAL),
     originalMediaId = originalMediaId,
     originalAlbumName = originalAlbumName,
     originalRelativePath = originalRelativePath,
@@ -109,6 +141,17 @@ fun VaultItemEntity.toDomain(): VaultItem = VaultItem(
     latitude = latitude,
     longitude = longitude,
     encryptedFilePath = encryptedFilePath,
-    lockedAt = lockedAt
+    lockedAt = lockedAt,
+    isIntruderLog = isIntruderLog
+)
+
+fun IntruderLogEntity.toDomain(): IntruderLog = IntruderLog(
+    id = id,
+    timestamp = timestamp,
+    attemptCount = attemptCount,
+    authType = authType,
+    encryptedPhotoPath = encryptedPhotoPath,
+    latitude = latitude,
+    longitude = longitude
 )
 

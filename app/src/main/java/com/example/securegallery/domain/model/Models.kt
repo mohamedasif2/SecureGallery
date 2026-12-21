@@ -50,9 +50,15 @@ data class VaultAlbum(
     val coverVaultId: String?
 )
 
+enum class VaultTier {
+    REAL,
+    DECOY
+}
+
 data class VaultItem(
     val vaultId: String,
     val vaultAlbumId: String,
+    val vaultTier: VaultTier = VaultTier.REAL,
     val originalMediaId: Long,
     val originalAlbumName: String,
     val originalRelativePath: String,
@@ -71,7 +77,18 @@ data class VaultItem(
     val latitude: Double?,
     val longitude: Double?,
     val encryptedFilePath: String,
-    val lockedAt: Long
+    val lockedAt: Long,
+    val isIntruderLog: Boolean = false
+)
+
+data class IntruderLog(
+    val id: String,
+    val timestamp: Long,
+    val attemptCount: Int,
+    val authType: String,
+    val encryptedPhotoPath: String?,
+    val latitude: Double?,
+    val longitude: Double?
 )
 
 /**

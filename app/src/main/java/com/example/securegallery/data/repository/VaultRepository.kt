@@ -16,9 +16,11 @@ import com.example.securegallery.core.database.entity.toDomain
 import com.example.securegallery.core.security.VaultCryptoManager
 import com.example.securegallery.core.utils.Sha256Utils
 import com.example.securegallery.data.worker.MediaSyncWorker
+import com.example.securegallery.domain.model.IntruderLog
 import com.example.securegallery.domain.model.MediaItem
 import com.example.securegallery.domain.model.VaultAlbum
 import com.example.securegallery.domain.model.VaultItem
+import com.example.securegallery.domain.model.VaultTier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -61,7 +63,29 @@ class VaultRepository @Inject constructor(
     fun observeAllVaultItems(): Flow<List<VaultItem>> =
         vaultDao.observeAllVaultItems().map { list -> list.map { it.toDomain() } }
 
+    fun observeVaultItemsByTier(tier: VaultTier): Flow<List<VaultItem>> =
+        vaultDao.observeItemsByTier(tier.name).map { list -> list.map { it.toDomain() } }
+
     fun observeVaultItemCount(): Flow<Int> = vaultDao.observeVaultItemCount()
+
+    fun observeIntruderLogs(): Flow<List<IntruderLog>> =
+        vaultDao.observeIntruderLogs().map { list -> list.map { it.toDomain() } }
+
+    suspend fun deleteIntruderLog(log: IntruderLog) = withContext(Dispatchers.IO) {
+        log.encryptedPhotoPath?.let { path ->
+            cryptoManager.deleteEncryptedFile("intruder_${log.id}", path)
+        }
+        vaultDao.deleteIntruderLog(log.id)
+    }
+
+    suspend fun clearAllIntruderLogs(logs: List<IntruderLog>) = withContext(Dispatchers.IO) {
+        for (log in logs) {
+            log.encryptedPhotoPath?.let { path ->
+                cryptoManager.deleteEncryptedFile("intruder_${log.id}", path)
+            }
+        }
+        vaultDao.clearIntruderLogs()
+    }
 
     suspend fun ensureDefaultAlbum(): VaultAlbumEntity = withContext(Dispatchers.IO) {
         val existing = vaultDao.getAlbumById(DEFAULT_ALBUM_ID)
@@ -95,7 +119,8 @@ class VaultRepository @Inject constructor(
     suspend fun stageLockItems(
         items: List<MediaItem>,
         targetVaultAlbumId: String? = null,
-        hasMediaLocationPermission: Boolean
+        hasMediaLocationPermission: Boolean,
+        vaultTier: VaultTier = VaultTier.REAL
     ): PendingLockResult = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             return@withContext PendingLockResult(emptyList(), emptyList(), null, true)
@@ -131,6 +156,7 @@ class VaultRepository @Inject constructor(
                 val entity = VaultItemEntity(
                     vaultId = vaultId,
                     vaultAlbumId = albumId,
+                    vaultTier = vaultTier.name,
                     originalMediaId = item.id,
                     originalAlbumName = item.bucketName,
                     originalRelativePath = item.relativePath?.takeIf { it.isNotBlank() } ?: fallbackPath,

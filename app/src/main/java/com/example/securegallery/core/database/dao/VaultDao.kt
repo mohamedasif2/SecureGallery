@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.example.securegallery.core.database.entity.IntruderLogEntity
 import com.example.securegallery.core.database.entity.VaultAlbumEntity
 import com.example.securegallery.core.database.entity.VaultAlbumSummaryTuple
 import com.example.securegallery.core.database.entity.VaultItemEntity
@@ -51,6 +52,9 @@ interface VaultDao {
     @Query("SELECT * FROM vault_items ORDER BY effective_date DESC, locked_at DESC")
     fun observeAllVaultItems(): Flow<List<VaultItemEntity>>
 
+    @Query("SELECT * FROM vault_items WHERE vault_tier = :tier AND is_intruder_log = 0 ORDER BY effective_date DESC, locked_at DESC")
+    fun observeItemsByTier(tier: String): Flow<List<VaultItemEntity>>
+
     @Query("SELECT * FROM vault_items WHERE vault_id = :vaultId LIMIT 1")
     suspend fun getItemById(vaultId: String): VaultItemEntity?
 
@@ -60,6 +64,9 @@ interface VaultDao {
     @Query("SELECT COUNT(*) FROM vault_items")
     fun observeVaultItemCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM vault_items WHERE vault_tier = :tier AND is_intruder_log = 0")
+    fun observeVaultItemCountByTier(tier: String): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertItem(item: VaultItemEntity)
 
@@ -68,5 +75,17 @@ interface VaultDao {
 
     @Query("DELETE FROM vault_items WHERE vault_id IN (:vaultIds)")
     suspend fun deleteItems(vaultIds: List<String>)
+
+    @Query("SELECT * FROM intruder_logs ORDER BY timestamp DESC")
+    fun observeIntruderLogs(): Flow<List<IntruderLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIntruderLog(log: IntruderLogEntity)
+
+    @Query("DELETE FROM intruder_logs WHERE id = :id")
+    suspend fun deleteIntruderLog(id: String)
+
+    @Query("DELETE FROM intruder_logs")
+    suspend fun clearIntruderLogs()
 }
 

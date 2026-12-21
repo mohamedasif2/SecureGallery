@@ -19,6 +19,7 @@ media3 = "1.6.1"
 biometric = "1.1.0"
 tink = "1.16.0"
 exifinterface = "1.4.1"
+camerax = "1.4.2"
 junit = "4.13.2"
 coroutinesTest = "1.10.1"
 
@@ -67,6 +68,10 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+
+androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "camerax" }
+androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

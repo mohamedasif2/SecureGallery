@@ -20,6 +20,15 @@
     <!-- Biometric / device credential authentication for locked vault -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Optional: silent front-camera intruder selfie after 3 failed vault attempts -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.front"
+        android:required="false" />
+
     <application
         android:name=".SecureGalleryApp"
         android:allowBackup="false"

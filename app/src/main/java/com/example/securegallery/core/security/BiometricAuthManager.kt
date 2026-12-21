@@ -31,6 +31,7 @@ object BiometricAuthManager {
         activity: FragmentActivity,
         title: String = "Unlock Private Vault",
         subtitle: String = "Confirm your biometric or device PIN to continue",
+        onAuthFailedAttempt: () -> Unit = {},
         onResult: (AuthResult) -> Unit
     ) {
         if (!canAuthenticate(activity)) {
@@ -61,7 +62,7 @@ object BiometricAuthManager {
 
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                // Prompt remains open so the user can retry.
+                onAuthFailedAttempt()
             }
         }
 

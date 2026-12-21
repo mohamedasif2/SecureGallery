@@ -26,6 +26,7 @@ object DatabaseModule {
             GalleryDatabase::class.java,
             GalleryDatabase.DATABASE_NAME
         )
+            .addMigrations(GalleryDatabase.MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }

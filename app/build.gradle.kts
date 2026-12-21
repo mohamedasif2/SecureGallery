@@ -111,6 +111,11 @@ dependencies {
     // EXIF (date & GPS extraction)
     implementation(libs.androidx.exifinterface)
 
+    // CameraX (silent front-camera intruder selfie capture)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+
     // Tests
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
