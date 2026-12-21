@@ -3,6 +3,7 @@ package com.example.securegallery.core.di
 import android.content.Context
 import androidx.room.Room
 import com.example.securegallery.core.database.GalleryDatabase
+import com.example.securegallery.core.database.dao.BinDao
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.database.dao.VaultDao
 import dagger.Module
@@ -26,7 +27,7 @@ object DatabaseModule {
             GalleryDatabase::class.java,
             GalleryDatabase.DATABASE_NAME
         )
-            .addMigrations(GalleryDatabase.MIGRATION_1_2)
+            .addMigrations(GalleryDatabase.MIGRATION_1_2, GalleryDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }
@@ -36,5 +37,8 @@ object DatabaseModule {
 
     @Provides
     fun provideVaultDao(db: GalleryDatabase): VaultDao = db.vaultDao()
+
+    @Provides
+    fun provideBinDao(db: GalleryDatabase): BinDao = db.binDao()
 }
 

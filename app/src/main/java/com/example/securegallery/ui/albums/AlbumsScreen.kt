@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +65,7 @@ import com.example.securegallery.ui.components.MediaGridTile
 fun AlbumsScreen(
     onOpenAlbum: (bucketId: String, bucketName: String) -> Unit,
     onOpenVault: () -> Unit,
+    onOpenBin: () -> Unit,
     viewModel: AlbumsViewModel = hiltViewModel()
 ) {
     val albums by viewModel.albums.collectAsStateWithLifecycle()
@@ -72,15 +74,23 @@ fun AlbumsScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    // Hidden entry point: long-press the "Albums" title to open the Vault.
+                    // Hidden entry point: long-press the "Collections" title to open the Vault.
                     Text(
-                        text = "Albums",
+                        text = "Collections",
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.combinedClickable(
                             onClick = {},
                             onLongClick = onOpenVault
                         )
                     )
+                },
+                actions = {
+                    IconButton(onClick = onOpenBin) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Bin"
+                        )
+                    }
                 }
             )
         }

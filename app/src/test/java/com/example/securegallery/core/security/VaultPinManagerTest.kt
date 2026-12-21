@@ -34,3 +34,4 @@ class VaultPinManagerTest {
         assertFalse(PinHasher.verifyPin("1234", "not:base64!!!"))
     }
 }
+

@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.media.MediaStoreDataSource
 import com.example.securegallery.core.utils.PermissionManager
+import com.example.securegallery.data.repository.BinRepository
 import com.example.securegallery.domain.model.MediaPermissionLevel
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -25,7 +26,8 @@ class MediaSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val mediaStoreDataSource: MediaStoreDataSource,
-    private val mediaDao: MediaDao
+    private val mediaDao: MediaDao,
+    private val binRepository: BinRepository
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -35,6 +37,9 @@ class MediaSyncWorker @AssistedInject constructor(
         }
 
         try {
+            // Auto-purge bin items older than 30 days.
+            binRepository.purgeExpired()
+
             val currentMedia = mediaStoreDataSource.queryAllMedia()
             val currentIds = currentMedia.mapTo(HashSet(currentMedia.size)) { it.id }
             val existingIds = mediaDao.getAllIds()

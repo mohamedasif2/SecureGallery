@@ -8,6 +8,7 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.example.securegallery.core.utils.DateFormatters
+import com.example.securegallery.data.repository.BinRepository
 import com.example.securegallery.data.repository.GalleryRepository
 import com.example.securegallery.data.repository.VaultRepository
 import com.example.securegallery.domain.model.MediaItem
@@ -35,15 +36,21 @@ sealed interface TimelineGridItem {
     }
 }
 
+enum class PendingDeleteKind {
+    LOCK_TO_VAULT,
+    MOVE_TO_BIN
+}
+
 data class PendingDeleteConfirmation(
-    val stagedVaultIds: List<String>,
+    val kind: PendingDeleteKind,
+    val stagedIds: List<String>,
     val stagedOriginalIds: List<Long>,
     val intentSender: IntentSender
 )
 
 data class TimelineUiState(
     val selectedIds: Set<Long> = emptySet(),
-    val isLocking: Boolean = false,
+    val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val pendingDelete: PendingDeleteConfirmation? = null
 )
@@ -51,7 +58,8 @@ data class TimelineUiState(
 @HiltViewModel
 class TimelineViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
-    private val vaultRepository: VaultRepository
+    private val vaultRepository: VaultRepository,
+    private val binRepository: BinRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TimelineUiState())
@@ -114,10 +122,10 @@ class TimelineViewModel @Inject constructor(
 
     fun lockSelectedItems(hasMediaLocationPermission: Boolean) {
         val ids = _uiState.value.selectedIds.toList()
-        if (ids.isEmpty() || _uiState.value.isLocking) return
+        if (ids.isEmpty() || _uiState.value.isBusy) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLocking = true, statusMessage = null) }
+            _uiState.update { it.copy(isBusy = true, statusMessage = null) }
             try {
                 val items = galleryRepository.getMediaByIds(ids)
                 val result = vaultRepository.stageLockItems(
@@ -128,29 +136,76 @@ class TimelineViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             selectedIds = emptySet(),
-                            isLocking = false,
+                            isBusy = false,
                             statusMessage = "Locked ${result.stagedVaultIds.size} item(s) to Vault."
                         )
                     }
                 } else if (result.deleteIntentSender != null) {
                     _uiState.update {
                         it.copy(
-                            isLocking = false,
+                            isBusy = false,
                             pendingDelete = PendingDeleteConfirmation(
-                                stagedVaultIds = result.stagedVaultIds,
+                                kind = PendingDeleteKind.LOCK_TO_VAULT,
+                                stagedIds = result.stagedVaultIds,
                                 stagedOriginalIds = result.stagedOriginalIds,
                                 intentSender = result.deleteIntentSender
                             )
                         )
                     }
                 } else {
-                    _uiState.update { it.copy(isLocking = false) }
+                    _uiState.update { it.copy(isBusy = false) }
                 }
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
-                        isLocking = false,
+                        isBusy = false,
                         statusMessage = "Failed to lock items: ${t.localizedMessage ?: "Unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun moveSelectedToBin(hasMediaLocationPermission: Boolean) {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty() || _uiState.value.isBusy) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null) }
+            try {
+                val items = galleryRepository.getMediaByIds(ids)
+                val result = binRepository.stageMoveToBin(
+                    items = items,
+                    hasMediaLocationPermission = hasMediaLocationPermission
+                )
+                if (result.deletedImmediately) {
+                    _uiState.update {
+                        it.copy(
+                            selectedIds = emptySet(),
+                            isBusy = false,
+                            statusMessage = "Moved ${result.stagedBinIds.size} item(s) to Bin (30 days)."
+                        )
+                    }
+                } else if (result.deleteIntentSender != null) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingDelete = PendingDeleteConfirmation(
+                                kind = PendingDeleteKind.MOVE_TO_BIN,
+                                stagedIds = result.stagedBinIds,
+                                stagedOriginalIds = result.stagedOriginalIds,
+                                intentSender = result.deleteIntentSender
+                            )
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isBusy = false) }
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "Failed to move to Bin: ${t.localizedMessage ?: "Unknown error"}"
                     )
                 }
             }
@@ -162,18 +217,38 @@ class TimelineViewModel @Inject constructor(
         _uiState.update { it.copy(pendingDelete = null) }
 
         viewModelScope.launch {
-            if (accepted) {
-                vaultRepository.confirmLockCompleted(pending.stagedOriginalIds)
-                _uiState.update {
-                    it.copy(
-                        selectedIds = emptySet(),
-                        statusMessage = "Moved ${pending.stagedVaultIds.size} item(s) to encrypted Vault."
-                    )
+            when (pending.kind) {
+                PendingDeleteKind.LOCK_TO_VAULT -> {
+                    if (accepted) {
+                        vaultRepository.confirmLockCompleted(pending.stagedOriginalIds)
+                        _uiState.update {
+                            it.copy(
+                                selectedIds = emptySet(),
+                                statusMessage = "Moved ${pending.stagedIds.size} item(s) to Vault."
+                            )
+                        }
+                    } else {
+                        vaultRepository.rollbackStagedLock(pending.stagedIds)
+                        _uiState.update {
+                            it.copy(statusMessage = "Lock cancelled. Originals kept in gallery.")
+                        }
+                    }
                 }
-            } else {
-                vaultRepository.rollbackStagedLock(pending.stagedVaultIds)
-                _uiState.update {
-                    it.copy(statusMessage = "Lock cancelled. Originals kept in gallery.")
+                PendingDeleteKind.MOVE_TO_BIN -> {
+                    if (accepted) {
+                        binRepository.confirmMoveToBin(pending.stagedOriginalIds)
+                        _uiState.update {
+                            it.copy(
+                                selectedIds = emptySet(),
+                                statusMessage = "Moved ${pending.stagedIds.size} item(s) to Bin (30 days)."
+                            )
+                        }
+                    } else {
+                        binRepository.rollbackStagedBin(pending.stagedIds)
+                        _uiState.update {
+                            it.copy(statusMessage = "Delete cancelled. Originals kept in gallery.")
+                        }
+                    }
                 }
             }
         }
@@ -183,4 +258,3 @@ class TimelineViewModel @Inject constructor(
         _uiState.update { it.copy(statusMessage = null) }
     }
 }
-

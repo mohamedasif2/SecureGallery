@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.example.securegallery.data.repository.BinRepository
 import com.example.securegallery.data.repository.GalleryRepository
 import com.example.securegallery.data.repository.VaultRepository
 import com.example.securegallery.domain.model.MediaItem
@@ -21,6 +22,7 @@ data class ViewerUiState(
     val isLocking: Boolean = false,
     val statusMessage: String? = null,
     val pendingDeleteIntent: IntentSender? = null,
+    val pendingIsBin: Boolean = false,
     val stagedVaultIds: List<String> = emptyList(),
     val stagedOriginalIds: List<Long> = emptyList(),
     val itemLockedAndClosed: Boolean = false
@@ -29,7 +31,8 @@ data class ViewerUiState(
 @HiltViewModel
 class ViewerViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
-    private val vaultRepository: VaultRepository
+    private val vaultRepository: VaultRepository,
+    private val binRepository: BinRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ViewerUiState())
@@ -61,6 +64,7 @@ class ViewerViewModel @Inject constructor(
                         it.copy(
                             isLocking = false,
                             pendingDeleteIntent = result.deleteIntentSender,
+                            pendingIsBin = false,
                             stagedVaultIds = result.stagedVaultIds,
                             stagedOriginalIds = result.stagedOriginalIds
                         )
@@ -77,31 +81,89 @@ class ViewerViewModel @Inject constructor(
         }
     }
 
+    fun moveItemToBin(item: MediaItem, hasMediaLocationPermission: Boolean) {
+        if (_uiState.value.isLocking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLocking = true, statusMessage = null) }
+            try {
+                val result = binRepository.stageMoveToBin(
+                    items = listOf(item),
+                    hasMediaLocationPermission = hasMediaLocationPermission
+                )
+                if (result.deletedImmediately) {
+                    _uiState.update {
+                        it.copy(
+                            isLocking = false,
+                            statusMessage = "Moved to Bin (30 days).",
+                            itemLockedAndClosed = true
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLocking = false,
+                            pendingDeleteIntent = result.deleteIntentSender,
+                            pendingIsBin = true,
+                            stagedVaultIds = result.stagedBinIds,
+                            stagedOriginalIds = result.stagedOriginalIds
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLocking = false,
+                        statusMessage = "Delete failed: ${t.localizedMessage ?: "Unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
     fun onDeleteRequestResult(accepted: Boolean) {
         val state = _uiState.value
-        val vaultIds = state.stagedVaultIds
+        val stagedIds = state.stagedVaultIds
         val originalIds = state.stagedOriginalIds
+        val isBin = state.pendingIsBin
         _uiState.update {
             it.copy(
                 pendingDeleteIntent = null,
+                pendingIsBin = false,
                 stagedVaultIds = emptyList(),
                 stagedOriginalIds = emptyList()
             )
         }
 
         viewModelScope.launch {
-            if (accepted) {
-                vaultRepository.confirmLockCompleted(originalIds)
-                _uiState.update {
-                    it.copy(
-                        statusMessage = "Moved to encrypted Vault.",
-                        itemLockedAndClosed = true
-                    )
+            if (isBin) {
+                if (accepted) {
+                    binRepository.confirmMoveToBin(originalIds)
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "Moved to Bin (30 days).",
+                            itemLockedAndClosed = true
+                        )
+                    }
+                } else {
+                    binRepository.rollbackStagedBin(stagedIds)
+                    _uiState.update {
+                        it.copy(statusMessage = "Delete cancelled. Original kept in gallery.")
+                    }
                 }
             } else {
-                vaultRepository.rollbackStagedLock(vaultIds)
-                _uiState.update {
-                    it.copy(statusMessage = "Lock cancelled. Original kept in gallery.")
+                if (accepted) {
+                    vaultRepository.confirmLockCompleted(originalIds)
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "Moved to encrypted Vault.",
+                            itemLockedAndClosed = true
+                        )
+                    }
+                } else {
+                    vaultRepository.rollbackStagedLock(stagedIds)
+                    _uiState.update {
+                        it.copy(statusMessage = "Lock cancelled. Original kept in gallery.")
+                    }
                 }
             }
         }

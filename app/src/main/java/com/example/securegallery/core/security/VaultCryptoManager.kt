@@ -38,6 +38,9 @@ class VaultCryptoManager @Inject constructor(
     private val vaultDir: File by lazy {
         File(context.filesDir, VAULT_DIRECTORY_NAME).apply {
             if (!exists()) mkdirs()
+            // Belt-and-suspenders: ensure media scanners never index vault contents.
+            val noMedia = File(this, ".nomedia")
+            if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
         }
     }
 

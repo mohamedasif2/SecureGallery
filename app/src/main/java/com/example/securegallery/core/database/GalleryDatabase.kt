@@ -4,8 +4,10 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.securegallery.core.database.dao.BinDao
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.database.dao.VaultDao
+import com.example.securegallery.core.database.entity.BinItemEntity
 import com.example.securegallery.core.database.entity.IntruderLogEntity
 import com.example.securegallery.core.database.entity.MediaItemEntity
 import com.example.securegallery.core.database.entity.VaultAlbumEntity
@@ -16,14 +18,16 @@ import com.example.securegallery.core.database.entity.VaultItemEntity
         MediaItemEntity::class,
         VaultAlbumEntity::class,
         VaultItemEntity::class,
-        IntruderLogEntity::class
+        IntruderLogEntity::class,
+        BinItemEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class GalleryDatabase : RoomDatabase() {
     abstract fun mediaDao(): MediaDao
     abstract fun vaultDao(): VaultDao
+    abstract fun binDao(): BinDao
 
     companion object {
         const val DATABASE_NAME = "secure_gallery.db"
@@ -58,6 +62,43 @@ abstract class GalleryDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_intruder_logs_timestamp ON intruder_logs(timestamp)"
                 )
+            }
+        }
+
+        /**
+         * Adds 30-day Recycle Bin table.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bin_items (
+                        bin_id TEXT NOT NULL PRIMARY KEY,
+                        original_media_id INTEGER NOT NULL,
+                        original_album_name TEXT NOT NULL,
+                        original_relative_path TEXT NOT NULL,
+                        original_display_name TEXT NOT NULL,
+                        mime_type TEXT NOT NULL,
+                        is_video INTEGER NOT NULL,
+                        duration_ms INTEGER,
+                        width INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL,
+                        original_date_taken INTEGER,
+                        original_date_modified INTEGER NOT NULL,
+                        effective_date INTEGER NOT NULL,
+                        date_source TEXT NOT NULL,
+                        latitude REAL,
+                        longitude REAL,
+                        stored_file_path TEXT NOT NULL,
+                        deleted_at INTEGER NOT NULL,
+                        expires_at INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bin_items_deleted_at ON bin_items(deleted_at)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bin_items_expires_at ON bin_items(expires_at)")
             }
         }
     }

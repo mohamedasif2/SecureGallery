@@ -14,6 +14,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
@@ -146,6 +147,13 @@ fun ViewerScreen(
                                     .size(22.dp)
                             )
                         } else {
+                            IconButton(
+                                onClick = {
+                                    viewModel.moveItemToBin(item, hasMediaLocationPermission)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move to Bin")
+                            }
                             IconButton(
                                 onClick = {
                                     viewModel.lockItem(item, hasMediaLocationPermission)

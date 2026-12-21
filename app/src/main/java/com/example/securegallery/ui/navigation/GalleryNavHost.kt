@@ -25,6 +25,7 @@ import androidx.navigation.navArgument
 import com.example.securegallery.domain.model.PermissionState
 import com.example.securegallery.ui.albums.AlbumDetailScreen
 import com.example.securegallery.ui.albums.AlbumsScreen
+import com.example.securegallery.ui.bin.BinScreen
 import com.example.securegallery.ui.timeline.TimelineScreen
 import com.example.securegallery.ui.vault.VaultScreen
 import com.example.securegallery.ui.vault.VaultViewerScreen
@@ -34,6 +35,7 @@ object Routes {
     const val TIMELINE = "timeline"
     const val ALBUMS = "albums"
     const val VAULT = "vault"
+    const val BIN = "bin"
     const val ALBUM_DETAIL = "album/{bucketId}/{bucketName}"
     const val VIEWER = "viewer/{mediaId}"
     const val VAULT_VIEWER = "vault_viewer/{vaultId}"
@@ -54,7 +56,7 @@ private data class BottomTab(
 
 private val bottomTabs = listOf(
     BottomTab(Routes.TIMELINE, "Photos", Icons.Rounded.PhotoLibrary),
-    BottomTab(Routes.ALBUMS, "Albums", Icons.Rounded.PhotoAlbum)
+    BottomTab(Routes.ALBUMS, "Collections", Icons.Rounded.PhotoAlbum)
 )
 
 @Composable
@@ -118,7 +120,18 @@ fun GalleryNavHost(
                         navController.navigate(Routes.VAULT) {
                             launchSingleTop = true
                         }
+                    },
+                    onOpenBin = {
+                        navController.navigate(Routes.BIN) {
+                            launchSingleTop = true
+                        }
                     }
+                )
+            }
+
+            composable(Routes.BIN) {
+                BinScreen(
+                    onBack = { navController.popBackStack() }
                 )
             }
 

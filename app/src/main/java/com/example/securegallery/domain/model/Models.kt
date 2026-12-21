@@ -91,6 +91,30 @@ data class IntruderLog(
     val longitude: Double?
 )
 
+data class BinItem(
+    val binId: String,
+    val originalMediaId: Long,
+    val originalAlbumName: String,
+    val originalRelativePath: String,
+    val originalDisplayName: String,
+    val mimeType: String,
+    val isVideo: Boolean,
+    val durationMs: Long?,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+    val sha256: String,
+    val originalDateTaken: Long?,
+    val originalDateModified: Long,
+    val effectiveDate: Long,
+    val dateSource: DateSource,
+    val latitude: Double?,
+    val longitude: Double?,
+    val storedFilePath: String,
+    val deletedAt: Long,
+    val expiresAt: Long
+)
+
 /**
  * Wraps a [VaultItem] request for Coil so our custom [VaultThumbnailFetcher] can
  * decrypt thumbnails directly in memory without ever writing plaintext to disk.

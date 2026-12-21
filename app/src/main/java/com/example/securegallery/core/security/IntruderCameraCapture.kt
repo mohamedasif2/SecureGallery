@@ -154,3 +154,4 @@ class IntruderCameraCapture @Inject constructor(
         }
     }
 }
+
