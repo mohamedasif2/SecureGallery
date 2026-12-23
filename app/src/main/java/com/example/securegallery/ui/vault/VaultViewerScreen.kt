@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -17,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ fun VaultViewerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var item by remember(vaultId) { mutableStateOf<VaultItem?>(null) }
     var showMetadataSheet by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     // Exit viewer immediately when the Activity goes to background so user must re-authenticate.
     DisposableEffect(context) {
@@ -136,6 +141,12 @@ fun VaultViewerScreen(
                                     contentDescription = "Unlock & restore"
                                 )
                             }
+                            IconButton(onClick = { showDeleteConfirm = true }) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Delete permanently"
+                                )
+                            }
                         }
                     }
                 }
@@ -178,6 +189,31 @@ fun VaultViewerScreen(
     }
 
     val current = item
+    if (showDeleteConfirm && current != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete permanently?") },
+            text = { Text("\"${current.originalDisplayName}\" will be permanently erased from the Vault. This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteSingleVaultItem(current) {
+                            onBack()
+                        }
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showMetadataSheet && current != null) {
         MediaMetadataSheet(
             displayName = current.originalDisplayName,

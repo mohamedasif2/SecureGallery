@@ -1,5 +1,9 @@
 package com.example.securegallery.ui.bin
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,10 +59,25 @@ fun BinScreen(
     onBack: () -> Unit,
     viewModel: BinViewModel = hiltViewModel()
 ) {
-    val items by viewModel.binItems.collectAsStateWithLifecycle()
+    val legacyItems by viewModel.binItems.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showEmptyConfirm by remember { mutableStateOf(false) }
+
+    val intentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onSystemActionResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+    }
+
+    LaunchedEffect(uiState.pendingIntentSender) {
+        val sender = uiState.pendingIntentSender ?: return@LaunchedEffect
+        intentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage ?: return@LaunchedEffect
@@ -66,7 +85,11 @@ fun BinScreen(
         viewModel.clearStatusMessage()
     }
 
-    val selectionMode = uiState.selectedIds.isNotEmpty()
+    val useSystem = viewModel.isUsingSystemTrash
+    val systemItems = uiState.systemTrashItems
+    val totalCount = if (useSystem) systemItems.size else legacyItems.size
+    val selectedCount = if (useSystem) uiState.selectedSystemIds.size else uiState.selectedIds.size
+    val selectionMode = selectedCount > 0
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -74,12 +97,12 @@ fun BinScreen(
             TopAppBar(
                 title = {
                     if (selectionMode) {
-                        Text("${uiState.selectedIds.size} selected")
+                        Text("$selectedCount selected")
                     } else {
                         Column {
                             Text("Bin", fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "Items stay here for 30 days",
+                                text = if (useSystem) "Synced with phone Bin • 30 days" else "Items stay here for 30 days",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -105,7 +128,7 @@ fun BinScreen(
                         IconButton(onClick = viewModel::deleteSelectedPermanently) {
                             Icon(Icons.Rounded.DeleteForever, contentDescription = "Delete permanently")
                         }
-                    } else if (items.isNotEmpty()) {
+                    } else if (totalCount > 0) {
                         TextButton(onClick = { showEmptyConfirm = true }) {
                             Text("Empty")
                         }
@@ -114,7 +137,7 @@ fun BinScreen(
             )
         }
     ) { innerPadding ->
-        if (items.isEmpty()) {
+        if (totalCount == 0) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -137,7 +160,11 @@ fun BinScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Deleted photos and videos are kept here for 30 days before being removed permanently.",
+                        text = if (useSystem) {
+                            "Deleted photos and videos from this app or Google Photos stay here for 30 days."
+                        } else {
+                            "Deleted photos and videos are kept here for 30 days before being removed permanently."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -153,31 +180,41 @@ fun BinScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                items(items = items, key = { it.binId }) { item ->
-                    val remainingMs = (item.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
-                    val daysLeft = ceil(remainingMs / (24.0 * 60.0 * 60.0 * 1000.0)).toInt().coerceAtLeast(1)
-
-                    Box {
-                        MediaGridTile(
-                            model = File(item.storedFilePath),
-                            isVideo = item.isVideo,
-                            durationMs = item.durationMs,
-                            hasLocation = false,
-                            isSelected = item.binId in uiState.selectedIds,
-                            selectionMode = selectionMode,
-                            onClick = { viewModel.toggleSelection(item.binId) },
-                            onLongClick = { viewModel.toggleSelection(item.binId) }
-                        )
-                        Text(
-                            text = "${daysLeft}d",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(4.dp)
-                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
+                if (useSystem) {
+                    items(items = systemItems, key = { "sys_${it.id}" }) { item ->
+                        val remainingMs = (item.dateExpiresMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                        val daysLeft = ceil(remainingMs / (24.0 * 60.0 * 60.0 * 1000.0)).toInt().coerceAtLeast(1)
+                        Box {
+                            MediaGridTile(
+                                model = item.uri,
+                                isVideo = item.isVideo,
+                                durationMs = item.durationMs,
+                                hasLocation = false,
+                                isSelected = item.id in uiState.selectedSystemIds,
+                                selectionMode = selectionMode,
+                                onClick = { viewModel.toggleSystemSelection(item.id) },
+                                onLongClick = { viewModel.toggleSystemSelection(item.id) }
+                            )
+                            DaysLeftBadge(daysLeft = daysLeft, modifier = Modifier.align(Alignment.TopStart))
+                        }
+                    }
+                } else {
+                    items(items = legacyItems, key = { "bin_${it.binId}" }) { item ->
+                        val remainingMs = (item.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                        val daysLeft = ceil(remainingMs / (24.0 * 60.0 * 60.0 * 1000.0)).toInt().coerceAtLeast(1)
+                        Box {
+                            MediaGridTile(
+                                model = File(item.storedFilePath),
+                                isVideo = item.isVideo,
+                                durationMs = item.durationMs,
+                                hasLocation = false,
+                                isSelected = item.binId in uiState.selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { viewModel.toggleSelection(item.binId) },
+                                onLongClick = { viewModel.toggleSelection(item.binId) }
+                            )
+                            DaysLeftBadge(daysLeft = daysLeft, modifier = Modifier.align(Alignment.TopStart))
+                        }
                     }
                 }
             }
@@ -188,7 +225,7 @@ fun BinScreen(
         AlertDialog(
             onDismissRequest = { showEmptyConfirm = false },
             title = { Text("Empty Bin?") },
-            text = { Text("All ${items.size} item(s) will be permanently deleted. This cannot be undone.") },
+            text = { Text("All $totalCount item(s) will be permanently deleted. This cannot be undone.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -206,4 +243,17 @@ fun BinScreen(
             }
         )
     }
+}
+
+@Composable
+private fun DaysLeftBadge(daysLeft: Int, modifier: Modifier = Modifier) {
+    Text(
+        text = "${daysLeft}d",
+        color = Color.White,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = modifier
+            .padding(4.dp)
+            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    )
 }

@@ -109,6 +109,7 @@ fun VaultScreen(
     var showSecuritySheet by remember { mutableStateOf(false) }
     var showIntruderLogsSheet by remember { mutableStateOf(false) }
     var showPinDialogMode by remember { mutableStateOf<PinDialogMode?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -224,6 +225,12 @@ fun VaultScreen(
                                 Icon(
                                     Icons.Rounded.LockOpen,
                                     contentDescription = "Unlock & restore to gallery"
+                                )
+                            }
+                            IconButton(onClick = { showDeleteConfirm = true }) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Delete permanently"
                                 )
                             }
                         }
@@ -349,6 +356,33 @@ fun VaultScreen(
             onDeleteLog = viewModel::deleteIntruderLog,
             onClearAll = viewModel::clearAllIntruderLogs,
             onDismiss = { showIntruderLogsSheet = false }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete permanently?") },
+            text = {
+                Text(
+                    "${uiState.selectedVaultIds.size} item(s) will be permanently erased from the Vault. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteSelectedVaultItems()
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

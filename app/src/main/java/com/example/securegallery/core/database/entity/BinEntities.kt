@@ -83,3 +83,4 @@ fun BinItemEntity.toDomain(): BinItem = BinItem(
     deletedAt = deletedAt,
     expiresAt = expiresAt
 )
+

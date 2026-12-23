@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,7 +16,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.securegallery.core.utils.AppPreferences
+import com.example.securegallery.core.utils.AppThemeMode
 import com.example.securegallery.core.utils.PermissionManager
 import com.example.securegallery.data.repository.GalleryRepository
 import com.example.securegallery.domain.model.MediaPermissionLevel
@@ -35,12 +39,21 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var galleryRepository: GalleryRepository
 
+    @Inject
+    lateinit var appPreferences: AppPreferences
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
-            SecureGalleryTheme {
+            val themeMode by appPreferences.themeMode.collectAsStateWithLifecycle()
+            val darkTheme = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            SecureGalleryTheme(darkTheme = darkTheme) {
                 var permissionState by remember {
                     mutableStateOf(PermissionManager.checkState(this))
                 }
@@ -108,6 +121,9 @@ class MainActivity : FragmentActivity() {
                         permissionState = permissionState,
                         onManageAccess = {
                             permissionLauncher.launch(PermissionManager.manageMediaAccessPermissions())
+                        },
+                        onMediaEdited = {
+                            galleryRepository.triggerSync(replace = true)
                         }
                     )
                 }

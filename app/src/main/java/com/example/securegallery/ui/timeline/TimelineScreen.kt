@@ -1,10 +1,13 @@
 package com.example.securegallery.ui.timeline
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,21 +30,27 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,9 +63,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -63,7 +77,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Size
 import com.example.securegallery.core.utils.DateFormatters
+import com.example.securegallery.domain.model.MediaItem
 import com.example.securegallery.domain.model.MediaPermissionLevel
 import com.example.securegallery.domain.model.PermissionState
 import com.example.securegallery.ui.components.MediaGridTile
@@ -80,13 +98,16 @@ fun TimelineScreen(
     onOpenMedia: (Long) -> Unit,
     viewModel: TimelineViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val lazyItems = viewModel.timelinePagingFlow.collectAsLazyPagingItems()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
-    val pendingExifCount by viewModel.pendingExifCount.collectAsStateWithLifecycle()
+    val isListView by viewModel.isListView.collectAsStateWithLifecycle()
+    val customAlbums by viewModel.customAlbums.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    var showAlbumPicker by remember { mutableStateOf(false) }
 
     val deleteRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -146,6 +167,32 @@ fun TimelineScreen(
                         } else {
                             IconButton(
                                 onClick = {
+                                    scope.launch {
+                                        val selected = viewModel.getSelectedItems()
+                                        if (selected.isNotEmpty()) {
+                                            val uris = ArrayList(selected.map { Uri.parse(it.uri) })
+                                            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                                type = "*/*"
+                                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share media"))
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share")
+                            }
+                            IconButton(onClick = viewModel::favoriteSelected) {
+                                Icon(Icons.Rounded.FavoriteBorder, contentDescription = "Favorite")
+                            }
+                            if (customAlbums.isNotEmpty()) {
+                                IconButton(onClick = { showAlbumPicker = true }) {
+                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Add to album")
+                                }
+                            }
+                            IconButton(
+                                onClick = {
                                     viewModel.moveSelectedToBin(permissionState.hasMediaLocation)
                                 }
                             ) {
@@ -160,6 +207,12 @@ fun TimelineScreen(
                             }
                         }
                     } else {
+                        IconButton(onClick = viewModel::toggleListView) {
+                            Icon(
+                                imageVector = if (isListView) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                                contentDescription = if (isListView) "Grid view" else "List view"
+                            )
+                        }
                         IconButton(onClick = { viewModel.triggerSync(replace = true) }) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Refresh gallery")
                         }
@@ -175,23 +228,6 @@ fun TimelineScreen(
         ) {
             if (permissionState.mediaLevel == MediaPermissionLevel.PARTIAL) {
                 PartialAccessBanner(onManageAccess = onManageAccess)
-            }
-
-            if (pendingExifCount > 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Indexing dates & GPS ($pendingExifCount remaining)…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             if (lazyItems.itemCount == 0) {
@@ -219,7 +255,6 @@ fun TimelineScreen(
                     }
                 }
 
-                // Current date/month/year label synced to the active scroll position
                 val currentDateLabel by remember {
                     derivedStateOf {
                         val total = lazyItems.itemCount
@@ -253,10 +288,10 @@ fun TimelineScreen(
 
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Fixed(4),
+                        columns = GridCells.Fixed(if (isListView) 1 else 4),
                         contentPadding = PaddingValues(bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isListView) 4.dp else 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
@@ -265,7 +300,7 @@ fun TimelineScreen(
                             contentType = lazyItems.itemContentType { item ->
                                 when (item) {
                                     is TimelineGridItem.Header -> "header"
-                                    is TimelineGridItem.Media -> if (item.item.isVideo) "video" else "image"
+                                    is TimelineGridItem.Media -> if (isListView) "row" else if (item.item.isVideo) "video" else "image"
                                 }
                             },
                             span = { index ->
@@ -288,26 +323,32 @@ fun TimelineScreen(
                                 }
                                 is TimelineGridItem.Media -> {
                                     val item = entry.item
-                                    MediaGridTile(
-                                        model = item.uri,
-                                        isVideo = item.isVideo,
-                                        durationMs = item.durationMs,
-                                        hasLocation = item.latitude != null && item.longitude != null,
-                                        isSelected = item.id in uiState.selectedIds,
-                                        selectionMode = selectionMode,
-                                        onClick = {
-                                            if (selectionMode) {
-                                                viewModel.toggleSelection(item.id)
-                                            } else {
-                                                onOpenMedia(item.id)
+                                    if (isListView) {
+                                        MediaListRow(
+                                            item = item,
+                                            isSelected = item.id in uiState.selectedIds,
+                                            onClick = {
+                                                if (selectionMode) viewModel.toggleSelection(item.id)
+                                                else onOpenMedia(item.id)
                                             }
-                                        },
-                                        onLongClick = { viewModel.toggleSelection(item.id) }
-                                    )
+                                        )
+                                    } else {
+                                        MediaGridTile(
+                                            model = item.uri,
+                                            isVideo = item.isVideo,
+                                            durationMs = item.durationMs,
+                                            hasLocation = item.latitude != null && item.longitude != null,
+                                            isSelected = item.id in uiState.selectedIds,
+                                            selectionMode = selectionMode,
+                                            onClick = {
+                                                if (selectionMode) viewModel.toggleSelection(item.id)
+                                                else onOpenMedia(item.id)
+                                            },
+                                            onLongClick = { viewModel.toggleSelection(item.id) }
+                                        )
+                                    }
                                 }
-                                null -> {
-                                    Box(modifier = Modifier.fillMaxWidth())
-                                }
+                                null -> Box(modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -342,7 +383,6 @@ fun TimelineScreen(
                                     )
                                 }
                         ) {
-                            // Subtle vertical guide line
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
@@ -354,8 +394,6 @@ fun TimelineScreen(
                                         shape = RoundedCornerShape(999.dp)
                                     )
                             )
-
-                            // Draggable thumb
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -375,7 +413,6 @@ fun TimelineScreen(
                             )
                         }
 
-                        // Synced Date / Month / Year floating bubble
                         if (showBubble && currentDateLabel.isNotBlank()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.inverseSurface,
@@ -401,6 +438,87 @@ fun TimelineScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showAlbumPicker) {
+        AlertDialog(
+            onDismissRequest = { showAlbumPicker = false },
+            title = { Text("Add to album") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    customAlbums.forEach { album ->
+                        TextButton(
+                            onClick = {
+                                showAlbumPicker = false
+                                viewModel.addSelectedToAlbum(album.albumId)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(album.name, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAlbumPicker = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MediaListRow(
+    item: MediaItem,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val req = remember(item.uri) {
+        ImageRequest.Builder(context)
+            .data(item.uri)
+            .size(Size(180, 180))
+            .crossfade(false)
+            .build()
+    }
+    Surface(
+        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = req,
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${DateFormatters.formatFullDateTime(item.effectiveDate)} • ${DateFormatters.formatFileSize(item.sizeBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

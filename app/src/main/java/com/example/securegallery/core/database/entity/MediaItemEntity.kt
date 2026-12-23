@@ -57,7 +57,9 @@ data class MediaItemEntity(
     @ColumnInfo(name = "longitude")
     val longitude: Double?,
     @ColumnInfo(name = "exif_scanned")
-    val exifScanned: Boolean = false
+    val exifScanned: Boolean = false,
+    @ColumnInfo(name = "is_favorite", defaultValue = "0")
+    val isFavorite: Boolean = false
 )
 
 fun MediaItemEntity.toDomain(): MediaItem = MediaItem(
@@ -80,6 +82,7 @@ fun MediaItemEntity.toDomain(): MediaItem = MediaItem(
     dateSource = runCatching { DateSource.valueOf(dateSource) }.getOrDefault(DateSource.DATE_MODIFIED),
     latitude = latitude,
     longitude = longitude,
-    exifScanned = exifScanned
+    exifScanned = exifScanned,
+    isFavorite = isFavorite
 )
 

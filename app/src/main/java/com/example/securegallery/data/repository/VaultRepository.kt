@@ -313,6 +313,18 @@ class VaultRepository @Inject constructor(
     suspend fun getVaultItemsByIds(vaultIds: List<String>): List<VaultItem> =
         vaultDao.getItemsByIds(vaultIds).map { it.toDomain() }
 
+    /**
+     * Permanently deletes encrypted vault items from disk and Room.
+     */
+    suspend fun deleteVaultItems(items: List<VaultItem>): Int = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext 0
+        for (item in items) {
+            cryptoManager.deleteEncryptedFile(item.vaultId, item.encryptedFilePath)
+        }
+        vaultDao.deleteItems(items.map { it.vaultId })
+        items.size
+    }
+
     companion object {
         const val DEFAULT_ALBUM_ID = "default_private_vault"
     }

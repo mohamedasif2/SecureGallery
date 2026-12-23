@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.securegallery.core.database.dao.CustomAlbumDao
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.media.MediaStoreDataSource
 import com.example.securegallery.core.utils.PermissionManager
@@ -27,6 +28,7 @@ class MediaSyncWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val mediaStoreDataSource: MediaStoreDataSource,
     private val mediaDao: MediaDao,
+    private val customAlbumDao: CustomAlbumDao,
     private val binRepository: BinRepository
 ) : CoroutineWorker(appContext, params) {
 
@@ -46,6 +48,11 @@ class MediaSyncWorker @AssistedInject constructor(
             val deletedIds = existingIds.filterNot { it in currentIds }
 
             mediaDao.syncMediaSnapshot(items = currentMedia, deletedIds = deletedIds)
+            if (deletedIds.isNotEmpty()) {
+                deletedIds.chunked(500).forEach { chunk ->
+                    customAlbumDao.removeDeletedMediaFromAllAlbums(chunk)
+                }
+            }
 
             // Propagate renames / album moves for existing items without resetting EXIF flags.
             val existingSet = existingIds.toHashSet()

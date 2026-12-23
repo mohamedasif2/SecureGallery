@@ -173,6 +173,17 @@ class ViewerViewModel @Inject constructor(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun toggleFavorite(item: MediaItem, onUpdated: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            galleryRepository.toggleFavorite(item.id, item.isFavorite)
+            val newState = !item.isFavorite
+            onUpdated(newState)
+            _uiState.update {
+                it.copy(statusMessage = if (newState) "Added to Favorites." else "Removed from Favorites.")
+            }
+        }
+    }
+
     fun loadSingleMedia(mediaId: Long, onLoaded: (MediaItem?) -> Unit) {
         viewModelScope.launch {
             onLoaded(galleryRepository.getMediaById(mediaId))

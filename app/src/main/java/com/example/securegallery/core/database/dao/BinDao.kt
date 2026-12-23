@@ -37,3 +37,4 @@ interface BinDao {
     @Query("DELETE FROM bin_items")
     suspend fun deleteAll()
 }
+

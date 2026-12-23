@@ -5,9 +5,12 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.securegallery.core.database.dao.BinDao
+import com.example.securegallery.core.database.dao.CustomAlbumDao
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.database.dao.VaultDao
 import com.example.securegallery.core.database.entity.BinItemEntity
+import com.example.securegallery.core.database.entity.CustomAlbumEntity
+import com.example.securegallery.core.database.entity.CustomAlbumItemEntity
 import com.example.securegallery.core.database.entity.IntruderLogEntity
 import com.example.securegallery.core.database.entity.MediaItemEntity
 import com.example.securegallery.core.database.entity.VaultAlbumEntity
@@ -19,15 +22,18 @@ import com.example.securegallery.core.database.entity.VaultItemEntity
         VaultAlbumEntity::class,
         VaultItemEntity::class,
         IntruderLogEntity::class,
-        BinItemEntity::class
+        BinItemEntity::class,
+        CustomAlbumEntity::class,
+        CustomAlbumItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class GalleryDatabase : RoomDatabase() {
     abstract fun mediaDao(): MediaDao
     abstract fun vaultDao(): VaultDao
     abstract fun binDao(): BinDao
+    abstract fun customAlbumDao(): CustomAlbumDao
 
     companion object {
         const val DATABASE_NAME = "secure_gallery.db"
@@ -99,6 +105,38 @@ abstract class GalleryDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_bin_items_deleted_at ON bin_items(deleted_at)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_bin_items_expires_at ON bin_items(expires_at)")
+            }
+        }
+
+        /**
+         * Adds Favorites flag on media_items plus user-created Custom Albums tables.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE media_items ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_albums (
+                        album_id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        created_at INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_album_items (
+                        album_id TEXT NOT NULL,
+                        media_id INTEGER NOT NULL,
+                        added_at INTEGER NOT NULL,
+                        PRIMARY KEY(album_id, media_id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_custom_album_items_album_id ON custom_album_items(album_id)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_custom_album_items_media_id ON custom_album_items(media_id)")
             }
         }
     }

@@ -36,6 +36,39 @@ interface MediaDao {
     @Query("SELECT * FROM media_items WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<MediaItemEntity>
 
+    @Query("SELECT * FROM media_items WHERE is_favorite = 1 ORDER BY effective_date DESC, id DESC")
+    fun observeFavorites(): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE is_video = 1 ORDER BY effective_date DESC, id DESC")
+    fun observeVideos(): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE LOWER(relative_path) LIKE '%screenshot%' OR LOWER(bucket_name) LIKE '%screenshot%' ORDER BY effective_date DESC, id DESC")
+    fun observeScreenshots(): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE LOWER(relative_path) LIKE '%dcim/camera%' OR LOWER(bucket_name) = 'camera' ORDER BY effective_date DESC, id DESC")
+    fun observeCameraMedia(): Flow<List<MediaItemEntity>>
+
+    @Query("SELECT * FROM media_items WHERE LOWER(relative_path) LIKE '%download%' OR LOWER(bucket_name) LIKE '%download%' ORDER BY effective_date DESC, id DESC")
+    fun observeDownloads(): Flow<List<MediaItemEntity>>
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE (:query = '' OR LOWER(display_name) LIKE '%' || LOWER(:query) || '%'
+               OR LOWER(bucket_name) LIKE '%' || LOWER(:query) || '%'
+               OR LOWER(mime_type) LIKE '%' || LOWER(:query) || '%')
+        ORDER BY effective_date DESC, id DESC
+        LIMIT 500
+        """
+    )
+    fun searchMedia(query: String): Flow<List<MediaItemEntity>>
+
+    @Query("UPDATE media_items SET is_favorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
+
+    @Query("UPDATE media_items SET is_favorite = :favorite WHERE id IN (:ids)")
+    suspend fun setFavoriteBatch(ids: List<Long>, favorite: Boolean)
+
     @Query(
         """
         SELECT 

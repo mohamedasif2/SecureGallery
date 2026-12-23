@@ -7,10 +7,12 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
+import com.example.securegallery.core.utils.AppPreferences
 import com.example.securegallery.core.utils.DateFormatters
 import com.example.securegallery.data.repository.BinRepository
 import com.example.securegallery.data.repository.GalleryRepository
 import com.example.securegallery.data.repository.VaultRepository
+import com.example.securegallery.domain.model.CustomAlbum
 import com.example.securegallery.domain.model.MediaItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -59,11 +61,54 @@ data class TimelineUiState(
 class TimelineViewModel @Inject constructor(
     private val galleryRepository: GalleryRepository,
     private val vaultRepository: VaultRepository,
-    private val binRepository: BinRepository
+    private val binRepository: BinRepository,
+    private val appPreferences: AppPreferences
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TimelineUiState())
     val uiState: StateFlow<TimelineUiState> = _uiState.asStateFlow()
+
+    val isListView: StateFlow<Boolean> = appPreferences.isListView
+
+    val customAlbums: StateFlow<List<CustomAlbum>> = galleryRepository.observeCustomAlbums()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun toggleListView() {
+        appPreferences.setListView(!appPreferences.isListView.value)
+    }
+
+    fun favoriteSelected() {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            galleryRepository.setFavoriteBatch(ids, favorite = true)
+            _uiState.update {
+                it.copy(
+                    selectedIds = emptySet(),
+                    statusMessage = "Added ${ids.size} item(s) to Favorites."
+                )
+            }
+        }
+    }
+
+    fun addSelectedToAlbum(albumId: String) {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            galleryRepository.addMediaToCustomAlbum(albumId, ids)
+            _uiState.update {
+                it.copy(
+                    selectedIds = emptySet(),
+                    statusMessage = "Added ${ids.size} item(s) to album."
+                )
+            }
+        }
+    }
+
+    suspend fun getSelectedItems(): List<MediaItem> {
+        val ids = _uiState.value.selectedIds.toList()
+        return if (ids.isEmpty()) emptyList() else galleryRepository.getMediaByIds(ids)
+    }
 
     val timelinePagingFlow: Flow<PagingData<TimelineGridItem>> = galleryRepository
         .pagedAllMedia()

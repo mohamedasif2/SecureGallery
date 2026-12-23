@@ -31,7 +31,36 @@ data class MediaItem(
     val dateSource: DateSource,
     val latitude: Double?,
     val longitude: Double?,
-    val exifScanned: Boolean
+    val exifScanned: Boolean,
+    val isFavorite: Boolean = false
+)
+
+enum class MediaSortOrder(val label: String) {
+    DATE_DESC("Date (Newest)"),
+    DATE_ASC("Date (Oldest)"),
+    NAME_ASC("Name (A–Z)"),
+    NAME_DESC("Name (Z–A)"),
+    SIZE_DESC("Size (Largest)"),
+    TYPE("File Type")
+}
+
+data class CustomAlbum(
+    val albumId: String,
+    val name: String,
+    val createdAt: Long,
+    val itemCount: Int,
+    val coverUri: String?
+)
+
+data class SystemTrashItem(
+    val id: Long,
+    val uri: String,
+    val displayName: String,
+    val mimeType: String,
+    val isVideo: Boolean,
+    val durationMs: Long?,
+    val sizeBytes: Long,
+    val dateExpiresMs: Long
 )
 
 data class AlbumSummary(

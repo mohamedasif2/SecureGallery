@@ -9,13 +9,16 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.securegallery.core.database.dao.BinDao
+import com.example.securegallery.core.database.dao.CustomAlbumDao
 import com.example.securegallery.core.database.dao.MediaDao
 import com.example.securegallery.core.database.entity.BinItemEntity
 import com.example.securegallery.core.database.entity.toDomain
+import com.example.securegallery.core.media.MediaStoreDataSource
 import com.example.securegallery.core.utils.Sha256Utils
 import com.example.securegallery.data.worker.MediaSyncWorker
 import com.example.securegallery.domain.model.BinItem
 import com.example.securegallery.domain.model.MediaItem
+import com.example.securegallery.domain.model.SystemTrashItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -44,7 +47,9 @@ data class PendingBinResult(
 class BinRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val binDao: BinDao,
-    private val mediaDao: MediaDao
+    private val mediaDao: MediaDao,
+    private val customAlbumDao: CustomAlbumDao,
+    private val mediaStoreDataSource: MediaStoreDataSource
 ) {
 
     private val binDir: File by lazy {
@@ -60,6 +65,29 @@ class BinRepository @Inject constructor(
 
     fun observeBinCount(): Flow<Int> = binDao.observeBinCount()
 
+    /**
+     * Reads the shared Android 11+ system Trash (Google Photos, Samsung Gallery, etc.).
+     */
+    suspend fun loadSystemTrashItems(): List<SystemTrashItem> = withContext(Dispatchers.IO) {
+        mediaStoreDataSource.queryTrashedMedia()
+    }
+
+    /**
+     * Creates a system restore request (untrash) for Android 11+ shared Bin items.
+     */
+    fun createSystemRestoreRequest(uris: List<Uri>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || uris.isEmpty()) return null
+        return MediaStore.createTrashRequest(context.contentResolver, uris, false).intentSender
+    }
+
+    /**
+     * Creates a permanent delete request for Android 11+ shared Bin items.
+     */
+    fun createSystemPermanentDeleteRequest(uris: List<Uri>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || uris.isEmpty()) return null
+        return MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+    }
+
     suspend fun stageMoveToBin(
         items: List<MediaItem>,
         hasMediaLocationPermission: Boolean
@@ -69,9 +97,24 @@ class BinRepository @Inject constructor(
         }
 
         val resolver = context.contentResolver
+        val originalUris = items.map { Uri.parse(it.uri) }
+        val originalIds = items.map { it.id }
+
+        // On Android 11+ (API 30+), use the shared OS Trash so deleted items appear in
+        // Google Photos Bin AND any other gallery app (and vice versa!).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val pendingIntent = MediaStore.createTrashRequest(resolver, originalUris, true)
+            return@withContext PendingBinResult(
+                stagedBinIds = emptyList(),
+                stagedOriginalIds = originalIds,
+                deleteIntentSender = pendingIntent.intentSender,
+                deletedImmediately = false
+            )
+        }
+
+        // Android 10 (API 29) fallback: app-private 30-day Bin.
         val stagedBinIds = mutableListOf<String>()
         val stagedOriginalIds = mutableListOf<Long>()
-        val originalUris = mutableListOf<Uri>()
         val now = System.currentTimeMillis()
         val expiresAt = now + RETENTION_MILLIS
 
@@ -126,47 +169,38 @@ class BinRepository @Inject constructor(
 
                 stagedBinIds.add(binId)
                 stagedOriginalIds.add(item.id)
-                originalUris.add(originalUri)
             }
         } catch (t: Throwable) {
             rollbackStagedBin(stagedBinIds)
             throw t
         }
 
-        return@withContext if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val pendingIntent = MediaStore.createDeleteRequest(resolver, originalUris)
+        return@withContext try {
+            for (uri in originalUris) {
+                resolver.delete(uri, null, null)
+            }
+            mediaDao.deleteByIds(stagedOriginalIds)
+            customAlbumDao.removeDeletedMediaFromAllAlbums(stagedOriginalIds)
             PendingBinResult(
                 stagedBinIds = stagedBinIds,
                 stagedOriginalIds = stagedOriginalIds,
-                deleteIntentSender = pendingIntent.intentSender,
+                deleteIntentSender = null,
+                deletedImmediately = true
+            )
+        } catch (rse: RecoverableSecurityException) {
+            PendingBinResult(
+                stagedBinIds = stagedBinIds,
+                stagedOriginalIds = stagedOriginalIds,
+                deleteIntentSender = rse.userAction.actionIntent.intentSender,
                 deletedImmediately = false
             )
-        } else {
-            try {
-                for (uri in originalUris) {
-                    resolver.delete(uri, null, null)
-                }
-                mediaDao.deleteByIds(stagedOriginalIds)
-                PendingBinResult(
-                    stagedBinIds = stagedBinIds,
-                    stagedOriginalIds = stagedOriginalIds,
-                    deleteIntentSender = null,
-                    deletedImmediately = true
-                )
-            } catch (rse: RecoverableSecurityException) {
-                PendingBinResult(
-                    stagedBinIds = stagedBinIds,
-                    stagedOriginalIds = stagedOriginalIds,
-                    deleteIntentSender = rse.userAction.actionIntent.intentSender,
-                    deletedImmediately = false
-                )
-            }
         }
     }
 
     suspend fun confirmMoveToBin(originalMediaIds: List<Long>) = withContext(Dispatchers.IO) {
         if (originalMediaIds.isNotEmpty()) {
             mediaDao.deleteByIds(originalMediaIds)
+            customAlbumDao.removeDeletedMediaFromAllAlbums(originalMediaIds)
         }
     }
 
@@ -270,3 +304,4 @@ class BinRepository @Inject constructor(
         const val RETENTION_MILLIS = RETENTION_DAYS * 24L * 60L * 60L * 1000L
     }
 }
+

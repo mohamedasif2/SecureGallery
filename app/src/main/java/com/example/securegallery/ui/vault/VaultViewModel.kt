@@ -258,6 +258,56 @@ class VaultViewModel @Inject constructor(
         restoreByIds(ids)
     }
 
+    fun deleteSelectedVaultItems() {
+        val ids = _uiState.value.selectedVaultIds.toList()
+        if (ids.isEmpty() || _uiState.value.isRestoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestoring = true, statusMessage = null) }
+            try {
+                val items = vaultRepository.getVaultItemsByIds(ids)
+                val deleted = vaultRepository.deleteVaultItems(items)
+                _uiState.update {
+                    it.copy(
+                        selectedVaultIds = emptySet(),
+                        isRestoring = false,
+                        statusMessage = "Deleted $deleted item(s) permanently from Vault."
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isRestoring = false,
+                        statusMessage = "Delete failed: ${t.localizedMessage ?: "Unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSingleVaultItem(item: VaultItem, onComplete: () -> Unit = {}) {
+        if (_uiState.value.isRestoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestoring = true, statusMessage = null) }
+            try {
+                vaultRepository.deleteVaultItems(listOf(item))
+                _uiState.update {
+                    it.copy(
+                        isRestoring = false,
+                        statusMessage = "Deleted permanently from Vault."
+                    )
+                }
+                onComplete()
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isRestoring = false,
+                        statusMessage = "Delete failed: ${t.localizedMessage ?: "Unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+
     fun restoreSingleItem(item: VaultItem, onComplete: () -> Unit = {}) {
         if (_uiState.value.isRestoring) return
         viewModelScope.launch {
