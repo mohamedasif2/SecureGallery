@@ -136,53 +136,13 @@ fun VaultScreen(
         }
     }
 
-    // Auto-prompt biometric when no custom Real PIN is configured.
-    LaunchedEffect(uiState.isUnlocked, uiState.hasRealPin) {
-        if (!uiState.isUnlocked && !uiState.hasRealPin && !promptedThisVisit) {
-            promptedThisVisit = true
-            requestBiometricAuth()
-        }
-    }
-
-    // Automatically re-lock when the Activity goes to background (home button, app switcher, screen off).
-    DisposableEffect(context) {
-        val activity = context.findActivity() as? androidx.activity.ComponentActivity
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && activity?.isChangingConfigurations != true) {
-                promptedThisVisit = false
-                showSecuritySheet = false
-                showIntruderLogsSheet = false
-                viewModel.lockVault()
-            }
-        }
-        activity?.lifecycle?.addObserver(observer)
-        onDispose {
-            activity?.lifecycle?.removeObserver(observer)
-        }
-    }
-
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearStatusMessage()
     }
 
-    if (!uiState.isUnlocked) {
-        if (uiState.hasRealPin) {
-            VaultPinGate(
-                errorMessage = uiState.authError,
-                onSubmitPin = { pin -> viewModel.submitPin(pin, lifecycleOwner) },
-                onBiometricClick = { requestBiometricAuth() }
-            )
-        } else {
-            VaultLockedGate(
-                errorMessage = uiState.authError,
-                onUnlockClick = { requestBiometricAuth() }
-            )
-        }
-        return
-    }
-
+    // Vault opens directly (user uses phone App Lock). Keep FLAG_SECURE & Tink encryption active.
     val selectionMode = uiState.selectedVaultIds.isNotEmpty()
     val isRealTier = uiState.activeTier == VaultTier.REAL
 
@@ -235,19 +195,11 @@ fun VaultScreen(
                             }
                         }
                     } else {
-                        // Security settings (Decoy PIN + Intruder Selfie) are strictly hidden in Decoy mode.
+                        // Vault relies on the phone's App Lock — no extra PIN/password gate.
                         if (isRealTier) {
                             IconButton(onClick = { showSecuritySheet = true }) {
                                 Icon(Icons.Rounded.Settings, contentDescription = "Vault security")
                             }
-                        }
-                        IconButton(
-                            onClick = {
-                                promptedThisVisit = true
-                                viewModel.lockVault()
-                            }
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = "Lock Vault now")
                         }
                     }
                 }

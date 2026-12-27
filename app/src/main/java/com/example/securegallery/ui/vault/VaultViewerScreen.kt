@@ -1,10 +1,16 @@
 package com.example.securegallery.ui.vault
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
@@ -63,6 +69,7 @@ fun VaultViewerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var item by remember(vaultId) { mutableStateOf<VaultItem?>(null) }
+    var showChrome by remember { mutableStateOf(true) }
     var showMetadataSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -92,100 +99,98 @@ fun VaultViewerScreen(
         VaultMediaDataSource.Factory(viewModel.vaultCryptoManager)
     }
 
-    Scaffold(
-        containerColor = Color.Black,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.6f),
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White
-                ),
-                title = {
-                    Text(
-                        text = item?.originalDisplayName ?: "Vault",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    item?.let { current ->
-                        IconButton(onClick = { showMetadataSheet = true }) {
-                            Icon(Icons.Rounded.Info, contentDescription = "Details")
-                        }
-                        if (uiState.isRestoring) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier
-                                    .padding(end = 16.dp)
-                                    .size(22.dp)
-                            )
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    viewModel.restoreSingleItem(current) {
-                                        onBack()
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Rounded.LockOpen,
-                                    contentDescription = "Unlock & restore"
-                                )
-                            }
-                            IconButton(onClick = { showDeleteConfirm = true }) {
-                                Icon(
-                                    Icons.Rounded.Delete,
-                                    contentDescription = "Delete permanently"
-                                )
-                            }
-                        }
-                    }
-                }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { showChrome = !showChrome },
+        contentAlignment = Alignment.Center
+    ) {
+        val current = item
+        if (current == null) {
+            CircularProgressIndicator(color = Color.White)
+        } else if (current.isVideo) {
+            // Seekable streaming decryption straight from Tink channel — zero plaintext on disk.
+            VideoPlayerView(
+                uri = VaultMediaDataSource.buildUri(current.vaultId),
+                customDataSourceFactory = vaultDataSourceFactory,
+                autoPlay = true
             )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .padding(innerPadding),
-            contentAlignment = Alignment.Center
-        ) {
-            val current = item
-            if (current == null) {
-                CircularProgressIndicator(color = Color.White)
-            } else if (current.isVideo) {
-                // Seekable streaming decryption straight from Tink channel — zero plaintext on disk.
-                VideoPlayerView(
-                    uri = VaultMediaDataSource.buildUri(current.vaultId),
-                    customDataSourceFactory = vaultDataSourceFactory,
-                    autoPlay = true
-                )
-            } else {
-                val request = remember(current.vaultId, current.encryptedFilePath) {
-                    VaultThumbnailRequest(
-                        vaultId = current.vaultId,
-                        encryptedFilePath = current.encryptedFilePath,
-                        isVideo = false,
-                        mimeType = current.mimeType
-                    )
-                }
-                ZoomableImage(
-                    model = request,
-                    contentDescription = current.originalDisplayName,
-                    disableDiskCache = true
+        } else {
+            val request = remember(current.vaultId, current.encryptedFilePath) {
+                VaultThumbnailRequest(
+                    vaultId = current.vaultId,
+                    encryptedFilePath = current.encryptedFilePath,
+                    isVideo = false,
+                    mimeType = current.mimeType
                 )
             }
+            ZoomableImage(
+                model = request,
+                contentDescription = current.originalDisplayName,
+                disableDiskCache = true
+            )
         }
+
+        if (showChrome) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Text(
+                    text = item?.originalDisplayName ?: "Vault",
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                item?.let { current ->
+                    IconButton(onClick = { showMetadataSheet = true }) {
+                        Icon(Icons.Rounded.Info, contentDescription = "Details", tint = Color.White)
+                    }
+                    if (uiState.isRestoring) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .padding(end = 16.dp)
+                                .size(22.dp)
+                        )
+                    } else {
+                        IconButton(
+                            onClick = {
+                                viewModel.restoreSingleItem(current) {
+                                    onBack()
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.LockOpen, contentDescription = "Unlock & restore", tint = Color.White)
+                        }
+                        IconButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete permanently", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        )
     }
 
     val current = item

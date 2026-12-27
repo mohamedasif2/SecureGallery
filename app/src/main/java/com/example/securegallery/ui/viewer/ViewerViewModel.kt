@@ -25,7 +25,8 @@ data class ViewerUiState(
     val pendingIsBin: Boolean = false,
     val stagedVaultIds: List<String> = emptyList(),
     val stagedOriginalIds: List<Long> = emptyList(),
-    val itemLockedAndClosed: Boolean = false
+    val itemLockedAndClosed: Boolean = false,
+    val deletedItemId: Long? = null
 )
 
 @HiltViewModel
@@ -95,7 +96,7 @@ class ViewerViewModel @Inject constructor(
                         it.copy(
                             isLocking = false,
                             statusMessage = "Moved to Bin (30 days).",
-                            itemLockedAndClosed = true
+                            deletedItemId = item.id
                         )
                     }
                 } else {
@@ -141,7 +142,7 @@ class ViewerViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             statusMessage = "Moved to Bin (30 days).",
-                            itemLockedAndClosed = true
+                            deletedItemId = originalIds.firstOrNull()
                         )
                     }
                 } else {
@@ -167,6 +168,10 @@ class ViewerViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun clearDeletedItemEvent() {
+        _uiState.update { it.copy(deletedItemId = null) }
     }
 
     fun clearStatusMessage() {

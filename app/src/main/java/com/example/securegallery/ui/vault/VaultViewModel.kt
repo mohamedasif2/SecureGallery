@@ -28,11 +28,11 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class VaultUiState(
-    val isUnlocked: Boolean = false,
+    val isUnlocked: Boolean = true,
     val activeTier: VaultTier = VaultTier.REAL,
     val hasRealPin: Boolean = false,
     val hasDecoyPin: Boolean = false,
-    val intruderSelfieEnabled: Boolean = true,
+    val intruderSelfieEnabled: Boolean = false,
     val failedAttempts: Int = 0,
     val authError: String? = null,
     val selectedVaultIds: Set<String> = emptySet(),

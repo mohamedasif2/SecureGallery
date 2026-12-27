@@ -1,22 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Clean minimal rounded frame -->
     <path
-        android:fillColor="#1E293B"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#F1F3F5"
+        android:pathData="M34,30h40c4.42,0 8,3.58 8,8v32c0,4.42 -3.58,8 -8,8H34c-4.42,0 -8,-3.58 -8,-8V38c0,-4.42 3.58,-8 8,-8z" />
+    <!-- Inner soft slate canvas -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M28,32c0,-4.42 3.58,-8 8,-8h36c4.42,0 8,3.58 8,8v44c0,4.42 -3.58,8 -8,8H36c-4.42,0 -8,-3.58 -8,-8V32z" />
+        android:fillColor="#4B5563"
+        android:pathData="M36,36h36c2.21,0 4,1.79 4,4v28c0,2.21 -1.79,4 -4,4H36c-2.21,0 -4,-1.79 -4,-4V40c0,-2.21 1.79,-4 4,-4z" />
+    <!-- Subtle horizon circle -->
     <path
-        android:fillColor="#0F172A"
-        android:pathData="M34,68l14,-18 10,12 8,-10 10,16H34z" />
+        android:fillColor="#E5E7EB"
+        android:pathData="M43,46m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+    <!-- Clean minimal mountain peaks -->
     <path
-        android:fillColor="#FACC15"
-        android:pathData="M42,42m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        android:fillColor="#9CA3AF"
+        android:pathData="M32,68l13,-14 10,10 9,-9 12,13z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M68,26c-4.42,0 -8,3.58 -8,8v4h-2v12h20V38h-2v-4c0,-4.42 -3.58,-8 -8,-8zM64,34c0,-2.21 1.79,-4 4,-4s4,1.79 4,4v4h-8v-4z" />
+        android:fillColor="#D1D5DB"
+        android:pathData="M54,68l10,-11 12,11z" />
 </vector>
-

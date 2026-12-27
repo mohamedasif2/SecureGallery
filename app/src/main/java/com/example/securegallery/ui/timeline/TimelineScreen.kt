@@ -87,6 +87,8 @@ import com.example.securegallery.domain.model.PermissionState
 import com.example.securegallery.ui.components.MediaGridTile
 import com.example.securegallery.ui.components.PartialAccessBanner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -245,6 +247,18 @@ fun TimelineScreen(
                 var isDraggingThumb by remember { mutableStateOf(false) }
                 var dragFraction by remember { mutableFloatStateOf(0f) }
                 var showBubble by remember { mutableStateOf(false) }
+                // Conflated target flow prevents piling up hundreds of scrollToItem coroutines while dragging.
+                val dragTargetFlow = remember { MutableStateFlow(-1) }
+                var dragPreviewIndex by remember { mutableStateOf(-1) }
+
+                LaunchedEffect(Unit) {
+                    dragTargetFlow.collectLatest { target ->
+                        if (target >= 0 && lazyItems.itemCount > 0) {
+                            val clamped = target.coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
+                            gridState.scrollToItem(clamped)
+                        }
+                    }
+                }
 
                 val scrollFraction by remember {
                     derivedStateOf {
@@ -259,7 +273,8 @@ fun TimelineScreen(
                     derivedStateOf {
                         val total = lazyItems.itemCount
                         if (total == 0) return@derivedStateOf ""
-                        val idx = gridState.firstVisibleItemIndex.coerceIn(0, total - 1)
+                        val rawIdx = if (isDraggingThumb && dragPreviewIndex >= 0) dragPreviewIndex else gridState.firstVisibleItemIndex
+                        val idx = rawIdx.coerceIn(0, total - 1)
                         val entry = lazyItems.peek(idx)
                         when (entry) {
                             is TimelineGridItem.Header -> entry.title
@@ -368,7 +383,8 @@ fun TimelineScreen(
                                             dragFraction = f
                                             val target = (f * (lazyItems.itemCount - 1)).roundToInt()
                                                 .coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
-                                            scope.launch { gridState.scrollToItem(target) }
+                                            dragPreviewIndex = target
+                                            dragTargetFlow.value = target
                                         },
                                         onVerticalDrag = { change, _ ->
                                             change.consume()
@@ -376,10 +392,19 @@ fun TimelineScreen(
                                             dragFraction = f
                                             val target = (f * (lazyItems.itemCount - 1)).roundToInt()
                                                 .coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
-                                            scope.launch { gridState.scrollToItem(target) }
+                                            if (target != dragPreviewIndex) {
+                                                dragPreviewIndex = target
+                                                dragTargetFlow.value = target
+                                            }
                                         },
-                                        onDragEnd = { isDraggingThumb = false },
-                                        onDragCancel = { isDraggingThumb = false }
+                                        onDragEnd = {
+                                            isDraggingThumb = false
+                                            dragPreviewIndex = -1
+                                        },
+                                        onDragCancel = {
+                                            isDraggingThumb = false
+                                            dragPreviewIndex = -1
+                                        }
                                     )
                                 }
                         ) {

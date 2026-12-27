@@ -6,14 +6,20 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -28,16 +34,14 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,19 +50,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
+import com.example.securegallery.core.security.findActivity
 import com.example.securegallery.domain.model.MediaItem
 import com.example.securegallery.ui.components.MediaMetadataSheet
 import com.example.securegallery.ui.components.VideoPlayerView
 import com.example.securegallery.ui.components.ZoomableImage
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ViewerScreen(
     initialMediaId: Long,
@@ -72,11 +81,38 @@ fun ViewerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var showChrome by remember { mutableStateOf(true) }
     var showMetadataSheet by remember { mutableStateOf(false) }
     var fallbackItem by remember { mutableStateOf<MediaItem?>(null) }
     var scrolledToInitial by remember(initialMediaId) { mutableStateOf(false) }
     var slideshowPlaying by remember { mutableStateOf(false) }
     var favoriteOverride by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
+
+    // Smooth shrink + fade animation when deleting a photo/video before showing the next one.
+    val deleteAlpha = remember { Animatable(1f) }
+    val deleteScale = remember { Animatable(1f) }
+
+    // True immersive full-screen system bars toggle
+    DisposableEffect(context, showChrome) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (showChrome) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            val w = context.findActivity()?.window
+            if (w != null) {
+                WindowCompat.getInsetsController(w, w.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -120,6 +156,28 @@ fun ViewerScreen(
         }
     }
 
+    // Play simple shrink + fade animation and advance to the next photo after delete!
+    LaunchedEffect(uiState.deletedItemId) {
+        if (uiState.deletedItemId == null) return@LaunchedEffect
+        deleteAlpha.animateTo(0f, animationSpec = tween(durationMillis = 220))
+        deleteScale.snapTo(0.86f)
+        viewModel.clearDeletedItemEvent()
+
+        val count = lazyItems.itemCount
+        if (count <= 0) {
+            onBack()
+        } else {
+            val nextPage = if (pagerState.currentPage < count - 1) {
+                pagerState.currentPage + 1
+            } else {
+                (count - 2).coerceAtLeast(0)
+            }
+            pagerState.scrollToPage(nextPage)
+            deleteAlpha.snapTo(1f)
+            deleteScale.snapTo(1f)
+        }
+    }
+
     // Slideshow auto-advance
     LaunchedEffect(slideshowPlaying, pageCount) {
         while (slideshowPlaying && pageCount > 1) {
@@ -134,144 +192,161 @@ fun ViewerScreen(
     } else {
         fallbackItem
     }
-
     val isCurrentFavorite = currentItem?.let { favoriteOverride[it.id] ?: it.isFavorite } == true
 
-    Scaffold(
-        containerColor = Color.Black,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.6f),
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White
-                ),
-                title = {
-                    Text(
-                        text = currentItem?.displayName.orEmpty(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    if (pageCount > 1) {
-                        IconButton(onClick = { slideshowPlaying = !slideshowPlaying }) {
-                            Icon(
-                                imageVector = if (slideshowPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (slideshowPlaying) "Stop slideshow" else "Start slideshow"
-                            )
-                        }
-                    }
-                    currentItem?.let {
-                        IconButton(onClick = { showMetadataSheet = true }) {
-                            Icon(Icons.Rounded.Info, contentDescription = "Details")
-                        }
-                    }
-                }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        // Edge-to-edge media pager (fills 100% of screen behind translucent overlay bars)
+        if (pageCount == 0) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = Color.White
             )
-        },
-        bottomBar = {
-            currentItem?.let { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = item.mimeType
-                                putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share"))
-                        }
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = deleteAlpha.value
+                        scaleX = deleteScale.value
+                        scaleY = deleteScale.value
                     }
-                    if (!item.isVideo) {
-                        IconButton(onClick = { onEditPhoto(item.uri, item.displayName) }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = Color.White)
-                        }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showChrome = !showChrome }
+            ) { page ->
+                val item = if (lazyItems.itemCount > 0) lazyItems[page] else fallbackItem
+                if (item == null) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White)
                     }
-                    IconButton(
-                        onClick = {
-                            viewModel.toggleFavorite(item.copy(isFavorite = isCurrentFavorite)) { updated ->
-                                favoriteOverride = favoriteOverride + (item.id to updated)
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = if (isCurrentFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (isCurrentFavorite) Color(0xFFFB7185) else Color.White
-                        )
-                    }
-                    if (uiState.isLocking) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        IconButton(
-                            onClick = { viewModel.moveItemToBin(item, hasMediaLocationPermission) }
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move to Bin", tint = Color.White)
-                        }
-                        IconButton(
-                            onClick = { viewModel.lockItem(item, hasMediaLocationPermission) }
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = "Lock to Vault", tint = Color.White)
-                        }
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .padding(innerPadding)
-        ) {
-            if (pageCount == 0) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color.White
-                )
-            } else {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val item = if (lazyItems.itemCount > 0) lazyItems[page] else fallbackItem
-                    if (item == null) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White)
-                        }
-                    } else if (item.isVideo) {
-                        if (page == pagerState.currentPage) {
-                            VideoPlayerView(uri = Uri.parse(item.uri), autoPlay = true)
-                        } else {
-                            ZoomableImage(model = item.uri, contentDescription = item.displayName)
-                        }
+                } else if (item.isVideo) {
+                    if (page == pagerState.currentPage) {
+                        VideoPlayerView(uri = Uri.parse(item.uri), autoPlay = true)
                     } else {
                         ZoomableImage(model = item.uri, contentDescription = item.displayName)
                     }
+                } else {
+                    ZoomableImage(model = item.uri, contentDescription = item.displayName)
                 }
             }
         }
+
+        // Translucent overlay Top Bar
+        if (showChrome) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Text(
+                    text = currentItem?.displayName.orEmpty(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (pageCount > 1) {
+                    IconButton(onClick = { slideshowPlaying = !slideshowPlaying }) {
+                        Icon(
+                            imageVector = if (slideshowPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (slideshowPlaying) "Stop slideshow" else "Start slideshow",
+                            tint = Color.White
+                        )
+                    }
+                }
+                currentItem?.let {
+                    IconButton(onClick = { showMetadataSheet = true }) {
+                        Icon(Icons.Rounded.Info, contentDescription = "Details", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Translucent overlay Bottom Bar
+        if (showChrome && currentItem != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .navigationBarsPadding()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = currentItem.mimeType
+                            putExtra(Intent.EXTRA_STREAM, Uri.parse(currentItem.uri))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                    }
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
+                }
+                if (!currentItem.isVideo) {
+                    IconButton(onClick = { onEditPhoto(currentItem.uri, currentItem.displayName) }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = Color.White)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        viewModel.toggleFavorite(currentItem.copy(isFavorite = isCurrentFavorite)) { updated ->
+                            favoriteOverride = favoriteOverride + (currentItem.id to updated)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isCurrentFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (isCurrentFavorite) Color(0xFFFB7185) else Color.White
+                    )
+                }
+                if (uiState.isLocking) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(22.dp)
+                    )
+                } else {
+                    IconButton(
+                        onClick = { viewModel.moveItemToBin(currentItem, hasMediaLocationPermission) }
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move to Bin", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = { viewModel.lockItem(currentItem, hasMediaLocationPermission) }
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = "Lock to Vault", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Snackbar floating near bottom
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (showChrome) 64.dp else 12.dp)
+        )
     }
 
     if (showMetadataSheet && currentItem != null) {
