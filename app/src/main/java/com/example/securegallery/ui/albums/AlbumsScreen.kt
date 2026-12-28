@@ -286,9 +286,11 @@ private fun CustomAlbumCard(
 
     val request = remember(album.albumId, album.coverUri) {
         ImageRequest.Builder(context)
-            .data(album.coverUri)
-            .size(Size(480, 480))
-            .crossfade(true)
+            .data(album.coverUri?.let(android.net.Uri::parse))
+            .size(Size(360, 360))
+            .precision(coil.size.Precision.INEXACT)
+            .allowRgb565(true)
+            .crossfade(false)
             .build()
     }
 
@@ -368,9 +370,11 @@ private fun AlbumCard(
     // Keyed on both bucketId and coverUri so deleted covers swap immediately to the newest photo.
     val request = remember(album.bucketId, album.coverUri) {
         ImageRequest.Builder(context)
-            .data(album.coverUri)
-            .size(Size(480, 480))
-            .crossfade(true)
+            .data(android.net.Uri.parse(album.coverUri))
+            .size(Size(360, 360))
+            .precision(coil.size.Precision.INEXACT)
+            .allowRgb565(true)
+            .crossfade(false)
             .build()
     }
 

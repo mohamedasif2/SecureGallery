@@ -80,20 +80,22 @@ class GalleryRepository @Inject constructor(
 
     fun pagedAllMedia(): Flow<PagingData<MediaItem>> = Pager(
         config = PagingConfig(
-            pageSize = 90,
-            prefetchDistance = 120,
+            pageSize = 120,
+            initialLoadSize = 240,
+            prefetchDistance = 180,
             enablePlaceholders = true,
-            maxSize = 600
+            maxSize = 1200
         ),
         pagingSourceFactory = { mediaDao.pagingAllMedia() }
     ).flow.map { pagingData -> pagingData.map { it.toDomain() } }
 
     fun pagedAlbumMedia(bucketId: String): Flow<PagingData<MediaItem>> = Pager(
         config = PagingConfig(
-            pageSize = 90,
-            prefetchDistance = 120,
+            pageSize = 120,
+            initialLoadSize = 240,
+            prefetchDistance = 180,
             enablePlaceholders = true,
-            maxSize = 600
+            maxSize = 1200
         ),
         pagingSourceFactory = { mediaDao.pagingByBucket(bucketId) }
     ).flow.map { pagingData -> pagingData.map { it.toDomain() } }

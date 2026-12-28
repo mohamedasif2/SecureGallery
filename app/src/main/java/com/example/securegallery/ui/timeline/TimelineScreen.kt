@@ -502,8 +502,10 @@ private fun MediaListRow(
     val context = LocalContext.current
     val req = remember(item.uri) {
         ImageRequest.Builder(context)
-            .data(item.uri)
+            .data(Uri.parse(item.uri))
             .size(Size(180, 180))
+            .precision(coil.size.Precision.INEXACT)
+            .allowRgb565(true)
             .crossfade(false)
             .build()
     }

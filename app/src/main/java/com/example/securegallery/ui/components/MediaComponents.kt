@@ -67,6 +67,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Size
 import com.example.securegallery.core.utils.DateFormatters
 
@@ -86,9 +87,16 @@ fun MediaGridTile(
 ) {
     val context = LocalContext.current
     val imageRequest = remember(model, disableDiskCache) {
+        val parsedData = if (model is String && model.startsWith("content://")) {
+            Uri.parse(model)
+        } else {
+            model
+        }
         ImageRequest.Builder(context)
-            .data(model)
-            .size(Size(360, 360))
+            .data(parsedData)
+            .size(Size(256, 256))
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
             .crossfade(false)
             .apply {
                 if (disableDiskCache) {
