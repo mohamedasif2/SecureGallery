@@ -7,8 +7,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -194,6 +197,8 @@ fun ZoomableImage(
     model: Any?,
     contentDescription: String?,
     disableDiskCache: Boolean = false,
+    onTap: () -> Unit = {},
+    onScaleChanged: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -218,6 +223,7 @@ fun ZoomableImage(
             .fillMaxSize()
             .pointerInput(model) {
                 detectTapGestures(
+                    onTap = { onTap() },
                     onDoubleTap = {
                         if (scale > 1.2f) {
                             scale = 1f
@@ -225,18 +231,38 @@ fun ZoomableImage(
                         } else {
                             scale = 2.5f
                         }
+                        onScaleChanged(scale)
                     }
                 )
             }
             .pointerInput(model) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 4f)
-                    scale = newScale
-                    offset = if (newScale > 1f) {
-                        Offset(offset.x + pan.x, offset.y + pan.y)
-                    } else {
-                        Offset.Zero
-                    }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+
+                        // Only consume touch events when pinching (2+ fingers) or already zoomed in.
+                        // When unzoomed with 1 finger, leave drags unconsumed so HorizontalPager
+                        // left/right swipes and swipe-up/down-to-dismiss work smoothly!
+                        if (pointerCount >= 2 || scale > 1.02f) {
+                            val newScale = (scale * zoomChange).coerceIn(1f, 4f)
+                            if (newScale != scale || scale > 1.02f) {
+                                scale = newScale
+                                onScaleChanged(scale)
+                                offset = if (newScale > 1.02f) {
+                                    Offset(offset.x + panChange.x, offset.y + panChange.y)
+                                } else {
+                                    Offset.Zero
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.pressed) change.consume()
+                                }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center
