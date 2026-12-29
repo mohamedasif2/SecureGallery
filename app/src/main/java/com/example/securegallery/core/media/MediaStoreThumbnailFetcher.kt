@@ -1,6 +1,7 @@
 package com.example.securegallery.core.media
 
 import android.content.ContentResolver
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
@@ -38,8 +39,8 @@ class MediaStoreThumbnailFetcher(
         if (targetW > MAX_THUMBNAIL_PX || targetH > MAX_THUMBNAIL_PX) return null
 
         val size = AndroidSize(targetW.coerceAtLeast(1), targetH.coerceAtLeast(1))
-        val bitmap = withContext(Dispatchers.IO) {
-            suspendCancellableCoroutine { cont ->
+        val bitmap: Bitmap = withContext(Dispatchers.IO) {
+            suspendCancellableCoroutine<Bitmap?> { cont ->
                 val signal = CancellationSignal()
                 cont.invokeOnCancellation {
                     runCatching { signal.cancel() }

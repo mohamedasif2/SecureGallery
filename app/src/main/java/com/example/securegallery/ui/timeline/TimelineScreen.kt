@@ -267,9 +267,9 @@ fun TimelineScreen(
                 val smoothFraction by animateFloatAsState(
                     targetValue = rawFraction,
                     animationSpec = if (isDraggingThumb) {
-                        spring(stiffness = Spring.StiffnessHigh, dampingRatio = Spring.DampingRatioNoBouncy)
+                        spring<Float>(stiffness = Spring.StiffnessHigh, dampingRatio = Spring.DampingRatioNoBouncy)
                     } else {
-                        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy)
+                        spring<Float>(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy)
                     },
                     label = "fastScrollFraction"
                 )
