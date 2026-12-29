@@ -7,3 +7,7 @@
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
 
+# Keep CameraX / Hilt / WorkManager reflective classes
+-keep class androidx.hilt.work.** { *; }
+-keep class com.example.securegallery.data.worker.** { *; }
+-dontwarn com.google.common.util.concurrent.**

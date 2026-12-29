@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Gallery APK
 
 on:
   push:
@@ -38,12 +38,12 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Optimized Release APK
+        run: gradle assembleRelease --no-daemon
 
-      - name: Upload Debug APK
+      - name: Upload Optimized Gallery APK
         uses: actions/upload-artifact@v4
         with:
-          name: SecureGallery-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Gallery-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30

@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.util.Size as AndroidSize
 import coil.ImageLoader
 import coil.decode.DataSource
@@ -12,14 +13,17 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.request.Options
 import coil.size.pxOrElse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /**
  * Fast-path Coil [Fetcher] for public MediaStore grid thumbnails on Android 10+ (API 29+).
  *
- * Uses [ContentResolver.loadThumbnail] to pull OS-cached, hardware-accelerated thumbnails
- * instead of opening and decoding full 5–12 MB camera JPEGs or video files during fast scrolling.
- * Automatically skips requests larger than [MAX_THUMBNAIL_PX] so the full-screen viewer
- * always loads the crisp full-resolution original.
+ * Uses [ContentResolver.loadThumbnail] with a real [CancellationSignal] bound to coroutine
+ * cancellation so off-screen thumbnail IPC calls stop immediately during fast flings/drags
+ * instead of stalling MediaProvider.
  */
 class MediaStoreThumbnailFetcher(
     private val uri: Uri,
@@ -34,9 +38,20 @@ class MediaStoreThumbnailFetcher(
         if (targetW > MAX_THUMBNAIL_PX || targetH > MAX_THUMBNAIL_PX) return null
 
         val size = AndroidSize(targetW.coerceAtLeast(1), targetH.coerceAtLeast(1))
-        val bitmap = runCatching {
-            options.context.contentResolver.loadThumbnail(uri, size, null)
-        }.getOrNull() ?: return null
+        val bitmap = withContext(Dispatchers.IO) {
+            suspendCancellableCoroutine { cont ->
+                val signal = CancellationSignal()
+                cont.invokeOnCancellation {
+                    runCatching { signal.cancel() }
+                }
+                val result = runCatching {
+                    options.context.contentResolver.loadThumbnail(uri, size, signal)
+                }.getOrNull()
+                if (cont.isActive) {
+                    cont.resume(result)
+                }
+            }
+        } ?: return null
 
         return DrawableResult(
             drawable = BitmapDrawable(options.context.resources, bitmap),

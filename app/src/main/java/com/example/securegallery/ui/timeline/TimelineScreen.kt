@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +28,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -57,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,11 +78,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemContentType
-import androidx.paging.compose.itemKey
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Size
 import com.example.securegallery.core.utils.DateFormatters
 import com.example.securegallery.domain.model.MediaItem
@@ -101,13 +103,13 @@ fun TimelineScreen(
     viewModel: TimelineViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val lazyItems = viewModel.timelinePagingFlow.collectAsLazyPagingItems()
+    val rows by viewModel.timelineRows.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     val isListView by viewModel.isListView.collectAsStateWithLifecycle()
     val customAlbums by viewModel.customAlbums.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showAlbumPicker by remember { mutableStateOf(false) }
 
@@ -194,16 +196,12 @@ fun TimelineScreen(
                                 }
                             }
                             IconButton(
-                                onClick = {
-                                    viewModel.moveSelectedToBin(permissionState.hasMediaLocation)
-                                }
+                                onClick = { viewModel.moveSelectedToBin(permissionState.hasMediaLocation) }
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move to Bin")
                             }
                             IconButton(
-                                onClick = {
-                                    viewModel.lockSelectedItems(permissionState.hasMediaLocation)
-                                }
+                                onClick = { viewModel.lockSelectedItems(permissionState.hasMediaLocation) }
                             ) {
                                 Icon(Icons.Rounded.Lock, contentDescription = "Lock to Vault")
                             }
@@ -232,7 +230,7 @@ fun TimelineScreen(
                 PartialAccessBanner(onManageAccess = onManageAccess)
             }
 
-            if (lazyItems.itemCount == 0) {
+            if (rows.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -246,49 +244,50 @@ fun TimelineScreen(
             } else {
                 var isDraggingThumb by remember { mutableStateOf(false) }
                 var dragFraction by remember { mutableFloatStateOf(0f) }
+                var dragPreviewIndex by remember { mutableIntStateOf(-1) }
                 var showBubble by remember { mutableStateOf(false) }
-                // Conflated target flow prevents piling up hundreds of scrollToItem coroutines while dragging.
                 val dragTargetFlow = remember { MutableStateFlow(-1) }
-                var dragPreviewIndex by remember { mutableStateOf(-1) }
 
                 LaunchedEffect(Unit) {
                     dragTargetFlow.collectLatest { target ->
-                        if (target >= 0 && lazyItems.itemCount > 0) {
-                            val clamped = target.coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
-                            gridState.scrollToItem(clamped)
+                        if (target >= 0 && rows.isNotEmpty()) {
+                            listState.scrollToItem(target.coerceIn(0, rows.lastIndex))
                         }
                     }
                 }
 
                 val scrollFraction by remember {
                     derivedStateOf {
-                        val total = lazyItems.itemCount
-                        if (total <= 1) 0f
-                        else (gridState.firstVisibleItemIndex.toFloat() / (total - 1).coerceAtLeast(1))
-                            .coerceIn(0f, 1f)
+                        val last = (rows.size - 1).coerceAtLeast(1)
+                        (listState.firstVisibleItemIndex.toFloat() / last).coerceIn(0f, 1f)
                     }
                 }
+
+                val rawFraction = if (isDraggingThumb) dragFraction else scrollFraction
+                val smoothFraction by animateFloatAsState(
+                    targetValue = rawFraction,
+                    animationSpec = if (isDraggingThumb) {
+                        spring(stiffness = Spring.StiffnessHigh, dampingRatio = Spring.DampingRatioNoBouncy)
+                    } else {
+                        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy)
+                    },
+                    label = "fastScrollFraction"
+                )
 
                 val currentDateLabel by remember {
                     derivedStateOf {
-                        val total = lazyItems.itemCount
-                        if (total == 0) return@derivedStateOf ""
-                        val rawIdx = if (isDraggingThumb && dragPreviewIndex >= 0) dragPreviewIndex else gridState.firstVisibleItemIndex
-                        val idx = rawIdx.coerceIn(0, total - 1)
-                        val entry = lazyItems.peek(idx)
-                        when (entry) {
-                            is TimelineGridItem.Header -> entry.title
-                            is TimelineGridItem.Media -> DateFormatters.formatSectionHeader(entry.item.effectiveDate)
-                            null -> ""
-                        }
+                        if (rows.isEmpty()) return@derivedStateOf ""
+                        val idx = (if (isDraggingThumb && dragPreviewIndex >= 0) dragPreviewIndex else listState.firstVisibleItemIndex)
+                            .coerceIn(0, rows.lastIndex)
+                        rows[idx].dateLabel
                     }
                 }
 
-                LaunchedEffect(gridState.isScrollInProgress, isDraggingThumb) {
-                    if (gridState.isScrollInProgress || isDraggingThumb) {
+                LaunchedEffect(listState.isScrollInProgress, isDraggingThumb) {
+                    if (listState.isScrollInProgress || isDraggingThumb) {
                         showBubble = true
                     } else {
-                        delay(1_100L)
+                        delay(900L)
                         showBubble = false
                     }
                 }
@@ -299,36 +298,28 @@ fun TimelineScreen(
                     val thumbHeightDp = 52.dp
                     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
                     val usableHeightPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-                    val activeFraction = if (isDraggingThumb) dragFraction else scrollFraction
 
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(if (isListView) 1 else 4),
+                    // Pre-chunked LazyColumn: 100% immune to LazyVerticalGrid span thrashing & Paging null glitches!
+                    LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isListView) 4.dp else 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
-                            count = lazyItems.itemCount,
-                            key = lazyItems.itemKey { it.stableKey },
-                            contentType = lazyItems.itemContentType { item ->
-                                when (item) {
-                                    is TimelineGridItem.Header -> "header"
-                                    is TimelineGridItem.Media -> if (isListView) "row" else if (item.item.isVideo) "video" else "image"
-                                }
-                            },
-                            span = { index ->
-                                when (lazyItems.peek(index)) {
-                                    is TimelineGridItem.Header -> GridItemSpan(maxLineSpan)
-                                    else -> GridItemSpan(1)
+                            items = rows,
+                            key = { it.stableKey },
+                            contentType = { row ->
+                                when (row) {
+                                    is TimelineRow.Header -> "header"
+                                    is TimelineRow.GridRow -> "grid_row"
+                                    is TimelineRow.ListRow -> "list_row"
                                 }
                             }
-                        ) { index ->
-                            when (val entry = lazyItems[index]) {
-                                is TimelineGridItem.Header -> {
+                        ) { row ->
+                            when (row) {
+                                is TimelineRow.Header -> {
                                     Text(
-                                        text = entry.title,
+                                        text = row.title,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
@@ -336,53 +327,71 @@ fun TimelineScreen(
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
                                     )
                                 }
-                                is TimelineGridItem.Media -> {
-                                    val item = entry.item
-                                    if (isListView) {
-                                        MediaListRow(
-                                            item = item,
-                                            isSelected = item.id in uiState.selectedIds,
-                                            onClick = {
-                                                if (selectionMode) viewModel.toggleSelection(item.id)
-                                                else onOpenMedia(item.id)
+                                is TimelineRow.GridRow -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        val count = row.items.size
+                                        for (i in 0 until TimelineViewModel.GRID_COLUMNS) {
+                                            if (i < count) {
+                                                val item = row.items[i]
+                                                MediaGridTile(
+                                                    model = item.uri,
+                                                    isVideo = item.isVideo,
+                                                    durationMs = item.durationMs,
+                                                    hasLocation = item.latitude != null && item.longitude != null,
+                                                    isSelected = item.id in uiState.selectedIds,
+                                                    selectionMode = selectionMode,
+                                                    onClick = {
+                                                        if (selectionMode) viewModel.toggleSelection(item.id)
+                                                        else onOpenMedia(item.id)
+                                                    },
+                                                    onLongClick = { viewModel.toggleSelection(item.id) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                Spacer(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                )
                                             }
-                                        )
-                                    } else {
-                                        MediaGridTile(
-                                            model = item.uri,
-                                            isVideo = item.isVideo,
-                                            durationMs = item.durationMs,
-                                            hasLocation = item.latitude != null && item.longitude != null,
-                                            isSelected = item.id in uiState.selectedIds,
-                                            selectionMode = selectionMode,
-                                            onClick = {
-                                                if (selectionMode) viewModel.toggleSelection(item.id)
-                                                else onOpenMedia(item.id)
-                                            },
-                                            onLongClick = { viewModel.toggleSelection(item.id) }
-                                        )
+                                        }
                                     }
                                 }
-                                null -> Box(modifier = Modifier.fillMaxWidth())
+                                is TimelineRow.ListRow -> {
+                                    val item = row.item
+                                    MediaListRow(
+                                        item = item,
+                                        isSelected = item.id in uiState.selectedIds,
+                                        onClick = {
+                                            if (selectionMode) viewModel.toggleSelection(item.id)
+                                            else onOpenMedia(item.id)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Right-side fast-scroll line + draggable thumb + synced date/month/year bubble
-                    if (lazyItems.itemCount > 16) {
+                    // Butter-smooth right-side fast-scroll line + animated thumb + precomputed date bubble
+                    if (rows.size > 6) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()
-                                .width(32.dp)
-                                .pointerInput(lazyItems.itemCount, usableHeightPx) {
+                                .width(36.dp)
+                                .pointerInput(rows.size, trackHeightPx) {
                                     detectVerticalDragGestures(
                                         onDragStart = { offset ->
                                             isDraggingThumb = true
                                             val f = (offset.y / trackHeightPx).coerceIn(0f, 1f)
                                             dragFraction = f
-                                            val target = (f * (lazyItems.itemCount - 1)).roundToInt()
-                                                .coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
+                                            val target = (f * (rows.size - 1)).roundToInt()
+                                                .coerceIn(0, (rows.size - 1).coerceAtLeast(0))
                                             dragPreviewIndex = target
                                             dragTargetFlow.value = target
                                         },
@@ -390,8 +399,8 @@ fun TimelineScreen(
                                             change.consume()
                                             val f = (change.position.y / trackHeightPx).coerceIn(0f, 1f)
                                             dragFraction = f
-                                            val target = (f * (lazyItems.itemCount - 1)).roundToInt()
-                                                .coerceIn(0, (lazyItems.itemCount - 1).coerceAtLeast(0))
+                                            val target = (f * (rows.size - 1)).roundToInt()
+                                                .coerceIn(0, (rows.size - 1).coerceAtLeast(0))
                                             if (target != dragPreviewIndex) {
                                                 dragPreviewIndex = target
                                                 dragTargetFlow.value = target
@@ -411,7 +420,7 @@ fun TimelineScreen(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = 5.dp)
+                                    .padding(end = 6.dp)
                                     .width(3.dp)
                                     .fillMaxHeight()
                                     .background(
@@ -425,11 +434,11 @@ fun TimelineScreen(
                                     .offset {
                                         IntOffset(
                                             x = 0,
-                                            y = (activeFraction * usableHeightPx).roundToInt()
+                                            y = (smoothFraction * usableHeightPx).roundToInt()
                                         )
                                     }
                                     .padding(end = 3.dp)
-                                    .width(7.dp)
+                                    .width(if (isDraggingThumb) 9.dp else 7.dp)
                                     .height(thumbHeightDp)
                                     .background(
                                         color = MaterialTheme.colorScheme.primary,
@@ -448,8 +457,8 @@ fun TimelineScreen(
                                     .align(Alignment.TopEnd)
                                     .offset {
                                         IntOffset(
-                                            x = -with(density) { 40.dp.roundToPx() },
-                                            y = (activeFraction * usableHeightPx).roundToInt()
+                                            x = -with(density) { 44.dp.roundToPx() },
+                                            y = (smoothFraction * usableHeightPx).roundToInt()
                                         )
                                     }
                             ) {
@@ -504,7 +513,7 @@ private fun MediaListRow(
         ImageRequest.Builder(context)
             .data(Uri.parse(item.uri))
             .size(Size(180, 180))
-            .precision(coil.size.Precision.INEXACT)
+            .precision(Precision.INEXACT)
             .allowRgb565(true)
             .crossfade(false)
             .build()

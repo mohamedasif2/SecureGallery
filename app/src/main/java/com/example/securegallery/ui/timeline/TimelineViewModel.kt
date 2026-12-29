@@ -3,10 +3,6 @@ package com.example.securegallery.ui.timeline
 import android.content.IntentSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
-import androidx.paging.insertSeparators
-import androidx.paging.map
 import com.example.securegallery.core.utils.AppPreferences
 import com.example.securegallery.core.utils.DateFormatters
 import com.example.securegallery.data.repository.BinRepository
@@ -15,27 +11,44 @@ import com.example.securegallery.data.repository.VaultRepository
 import com.example.securegallery.domain.model.CustomAlbum
 import com.example.securegallery.domain.model.MediaItem
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-sealed interface TimelineGridItem {
+/**
+ * Pre-chunked immutable rows for ultra-smooth 60/120fps LazyColumn scrolling.
+ * Zero Paging null placeholders, zero dynamic span recalculation, and precomputed
+ * date labels so scrolling & fast-bar scrubbing do zero date formatting on the UI thread.
+ */
+sealed interface TimelineRow {
     val stableKey: String
+    val dateLabel: String
 
-    data class Header(val title: String, val key: String) : TimelineGridItem {
-        override val stableKey: String = "header_$key"
-    }
+    data class Header(
+        override val stableKey: String,
+        val title: String,
+        override val dateLabel: String
+    ) : TimelineRow
 
-    data class Media(val item: MediaItem) : TimelineGridItem {
-        override val stableKey: String = "media_${item.id}"
-    }
+    data class GridRow(
+        override val stableKey: String,
+        val items: List<MediaItem>,
+        override val dateLabel: String
+    ) : TimelineRow
+
+    data class ListRow(
+        override val stableKey: String,
+        val item: MediaItem,
+        override val dateLabel: String
+    ) : TimelineRow
 }
 
 enum class PendingDeleteKind {
@@ -73,6 +86,74 @@ class TimelineViewModel @Inject constructor(
     val customAlbums: StateFlow<List<CustomAlbum>> = galleryRepository.observeCustomAlbums()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val timelineRows: StateFlow<List<TimelineRow>> = combine(
+        galleryRepository.observeAllMediaList(),
+        appPreferences.isListView
+    ) { items, listView ->
+        buildTimelineRows(items, listView)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val totalCount: StateFlow<Int> = galleryRepository.observeTotalCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val pendingExifCount: StateFlow<Int> = galleryRepository.observePendingExifCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private fun buildTimelineRows(items: List<MediaItem>, listView: Boolean): List<TimelineRow> {
+        if (items.isEmpty()) return emptyList()
+        val result = ArrayList<TimelineRow>(items.size / 3 + 32)
+        var currentDayKey = ""
+        var currentLabel = ""
+        val rowBuffer = ArrayList<MediaItem>(GRID_COLUMNS)
+
+        fun flushGridRow() {
+            if (rowBuffer.isEmpty()) return
+            val firstId = rowBuffer[0].id
+            result.add(
+                TimelineRow.GridRow(
+                    stableKey = "g_${firstId}_${rowBuffer.size}",
+                    items = ArrayList(rowBuffer),
+                    dateLabel = currentLabel
+                )
+            )
+            rowBuffer.clear()
+        }
+
+        for (item in items) {
+            val dayKey = DateFormatters.formatDateKey(item.effectiveDate).toString()
+            if (dayKey != currentDayKey) {
+                if (!listView) flushGridRow()
+                currentDayKey = dayKey
+                currentLabel = DateFormatters.formatSectionHeader(item.effectiveDate)
+                result.add(
+                    TimelineRow.Header(
+                        stableKey = "h_$dayKey",
+                        title = currentLabel,
+                        dateLabel = currentLabel
+                    )
+                )
+            }
+            if (listView) {
+                result.add(
+                    TimelineRow.ListRow(
+                        stableKey = "l_${item.id}",
+                        item = item,
+                        dateLabel = currentLabel
+                    )
+                )
+            } else {
+                rowBuffer.add(item)
+                if (rowBuffer.size == GRID_COLUMNS) {
+                    flushGridRow()
+                }
+            }
+        }
+        if (!listView) flushGridRow()
+        return result
+    }
+
     fun toggleListView() {
         appPreferences.setListView(!appPreferences.isListView.value)
     }
@@ -109,39 +190,6 @@ class TimelineViewModel @Inject constructor(
         val ids = _uiState.value.selectedIds.toList()
         return if (ids.isEmpty()) emptyList() else galleryRepository.getMediaByIds(ids)
     }
-
-    val timelinePagingFlow: Flow<PagingData<TimelineGridItem>> = galleryRepository
-        .pagedAllMedia()
-        .map { pagingData ->
-            pagingData
-                .map<MediaItem, TimelineGridItem> { TimelineGridItem.Media(it) }
-                .insertSeparators { before, after ->
-                    if (after !is TimelineGridItem.Media) return@insertSeparators null
-                    val afterDate = DateFormatters.formatDateKey(after.item.effectiveDate)
-                    if (before !is TimelineGridItem.Media) {
-                        return@insertSeparators TimelineGridItem.Header(
-                            title = DateFormatters.formatSectionHeader(after.item.effectiveDate),
-                            key = afterDate.toString()
-                        )
-                    }
-                    val beforeDate = DateFormatters.formatDateKey(before.item.effectiveDate)
-                    if (beforeDate != afterDate) {
-                        TimelineGridItem.Header(
-                            title = DateFormatters.formatSectionHeader(after.item.effectiveDate),
-                            key = afterDate.toString()
-                        )
-                    } else {
-                        null
-                    }
-                }
-        }
-        .cachedIn(viewModelScope)
-
-    val totalCount: StateFlow<Int> = galleryRepository.observeTotalCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
-
-    val pendingExifCount: StateFlow<Int> = galleryRepository.observePendingExifCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     fun triggerSync(replace: Boolean = false) {
         galleryRepository.triggerSync(replace = replace)
@@ -301,5 +349,9 @@ class TimelineViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    companion object {
+        const val GRID_COLUMNS = 4
     }
 }

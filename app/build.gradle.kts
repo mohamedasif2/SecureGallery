@@ -24,6 +24,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Signed with the standard debug keystore so personal CI builds install directly
+            // while still getting full R8 + Compose release-mode smoothness (3x faster than debug).
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
