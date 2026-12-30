@@ -8,6 +8,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +72,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.compose.collectAsLazyPagingItems
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Size
 import com.example.securegallery.core.security.findActivity
 import com.example.securegallery.domain.model.MediaItem
 import com.example.securegallery.ui.components.MediaMetadataSheet
@@ -91,7 +95,7 @@ fun ViewerScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val lazyItems = viewModel.mediaPagingFlow.collectAsLazyPagingItems()
+    val allMedia by viewModel.allMedia.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -105,21 +109,31 @@ fun ViewerScreen(
     var favoriteOverride by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
     var currentImageScale by remember { mutableFloatStateOf(1f) }
 
+    // Simultaneous zoom-out + previous-photo slide-in overlay state
+    var deletingOverlayItem by remember { mutableStateOf<MediaItem?>(null) }
+    var deletingItemIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val overlayScale = remember { Animatable(1f) }
+    val overlayAlpha = remember { Animatable(1f) }
+    val incomingSlideOffset = remember { Animatable(0f) }
+    val screenWidthPx = with(density) { 420.dp.toPx() }
+
     // Swipe-up or swipe-down to dismiss animation state
     val dismissOffsetY = remember { Animatable(0f) }
     val dismissThresholdPx = with(density) { 140.dp.toPx() }
     val dismissExitPx = with(density) { 900.dp.toPx() }
-
-    // Smooth shrink + fade animation when deleting a photo/video before showing the next one.
-    val deleteAlpha = remember { Animatable(1f) }
-    val deleteScale = remember { Animatable(1f) }
 
     fun toggleChrome() {
         showChrome = !showChrome
         if (showChrome) interactionTick++
     }
 
-    // Auto fade-out overlay controls after 3 seconds of inactivity (paused while details sheet is open).
+    // Filter out items already animating out so ExoPlayer never touches a trashed URI.
+    val visibleMedia = remember(allMedia, deletingItemIds) {
+        if (deletingItemIds.isEmpty()) allMedia
+        else allMedia.filterNot { it.id in deletingItemIds }
+    }
+
+    // Auto fade-out overlay controls after 3 seconds of inactivity.
     LaunchedEffect(showChrome, interactionTick, showMetadataSheet) {
         if (showChrome && !showMetadataSheet) {
             delay(3_000L)
@@ -176,46 +190,73 @@ fun ViewerScreen(
         }
     }
 
-    val pageCount = if (lazyItems.itemCount > 0) lazyItems.itemCount else if (fallbackItem != null) 1 else 0
+    val pageCount = if (visibleMedia.isNotEmpty()) visibleMedia.size else if (fallbackItem != null) 1 else 0
     val pagerState = rememberPagerState(pageCount = { pageCount.coerceAtLeast(1) })
 
-    // Reset zoom scale tracker when swiping to a new page.
     LaunchedEffect(pagerState.currentPage) {
         currentImageScale = 1f
     }
 
-    LaunchedEffect(lazyItems.itemCount, initialMediaId) {
-        if (!scrolledToInitial && lazyItems.itemCount > 0) {
-            for (i in 0 until lazyItems.itemCount) {
-                if (lazyItems.peek(i)?.id == initialMediaId) {
-                    pagerState.scrollToPage(i)
-                    scrolledToInitial = true
-                    break
-                }
+    LaunchedEffect(visibleMedia.size, initialMediaId) {
+        if (!scrolledToInitial && visibleMedia.isNotEmpty()) {
+            val idx = visibleMedia.indexOfFirst { it.id == initialMediaId }
+            if (idx >= 0) {
+                pagerState.scrollToPage(idx)
             }
+            scrolledToInitial = true
         }
     }
 
-    // Play simple shrink + fade animation and advance to the next photo after delete.
+    // Simultaneous smooth ZOOM-OUT of deleted photo + SLIDE-IN of previous photo!
     LaunchedEffect(uiState.deletedItemId) {
-        if (uiState.deletedItemId == null) return@LaunchedEffect
-        deleteAlpha.animateTo(0f, animationSpec = tween(durationMillis = 220))
-        deleteScale.snapTo(0.86f)
+        val deletedId = uiState.deletedItemId ?: return@LaunchedEffect
+        val currentIdx = allMedia.indexOfFirst { it.id == deletedId }
+        val snapshotItem = if (currentIdx >= 0) allMedia[currentIdx] else fallbackItem
+
+        // Mark deleted item hidden from pager immediately so ExoPlayer stops touching it.
+        deletingItemIds = deletingItemIds + deletedId
+        deletingOverlayItem = snapshotItem
         viewModel.clearDeletedItemEvent()
 
-        val count = lazyItems.itemCount
-        if (count <= 0) {
+        val remaining = allMedia.filterNot { it.id in deletingItemIds }
+        if (remaining.isEmpty()) {
+            overlayScale.snapTo(1f)
+            overlayAlpha.snapTo(1f)
+            launch { overlayScale.animateTo(0.55f, tween(280, easing = FastOutSlowInEasing)) }
+            overlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+            deletingOverlayItem = null
             onBack()
-        } else {
-            val nextPage = if (pagerState.currentPage < count - 1) {
-                pagerState.currentPage + 1
-            } else {
-                (count - 2).coerceAtLeast(0)
-            }
-            pagerState.scrollToPage(nextPage)
-            deleteAlpha.snapTo(1f)
-            deleteScale.snapTo(1f)
+            return@LaunchedEffect
         }
+
+        // Target previous photo smoothly (or index 0 if the very first item was deleted).
+        val targetIdx = if (currentIdx > 0) (currentIdx - 1).coerceIn(0, remaining.lastIndex) else 0
+        pagerState.scrollToPage(targetIdx)
+
+        // Reset animation tracks and run zoom-out + slide-in SIMULTANEOUSLY!
+        overlayScale.snapTo(1f)
+        overlayAlpha.snapTo(1f)
+        incomingSlideOffset.snapTo(-screenWidthPx * 0.28f)
+
+        val scaleJob = launch {
+            overlayScale.animateTo(0.55f, animationSpec = tween(280, easing = FastOutSlowInEasing))
+        }
+        val alphaJob = launch {
+            overlayAlpha.animateTo(0f, animationSpec = tween(280, easing = FastOutSlowInEasing))
+        }
+        val slideJob = launch {
+            incomingSlideOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy
+                )
+            )
+        }
+        scaleJob.join()
+        alphaJob.join()
+        slideJob.join()
+        deletingOverlayItem = null
     }
 
     // Slideshow auto-advance
@@ -227,10 +268,10 @@ fun ViewerScreen(
         }
     }
 
-    val currentItem: MediaItem? = if (lazyItems.itemCount > 0 && pagerState.currentPage < lazyItems.itemCount) {
-        lazyItems.peek(pagerState.currentPage) ?: fallbackItem
+    val currentItem: MediaItem? = if (visibleMedia.isNotEmpty()) {
+        visibleMedia[pagerState.currentPage.coerceIn(0, visibleMedia.lastIndex)]
     } else {
-        fallbackItem
+        fallbackItem?.takeUnless { it.id in deletingItemIds }
     }
     val isCurrentFavorite = currentItem?.let { favoriteOverride[it.id] ?: it.isFavorite } == true
 
@@ -272,31 +313,28 @@ fun ViewerScreen(
                 )
             }
     ) {
-        // Edge-to-edge media pager (fills 100% of screen; unblocked horizontal swipe!)
-        if (pageCount == 0) {
+        // Edge-to-edge media pager (slides in smoothly from left simultaneously with delete zoom-out!)
+        if (visibleMedia.isEmpty() && fallbackItem == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = Color.White
             )
-        } else {
+        } else if (visibleMedia.isNotEmpty() || fallbackItem?.id !in deletingItemIds) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = currentImageScale <= 1.02f,
+                key = { page -> visibleMedia.getOrNull(page)?.id ?: fallbackItem?.id ?: page },
+                userScrollEnabled = currentImageScale <= 1.02f && deletingOverlayItem == null,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        translationX = incomingSlideOffset.value
                         translationY = dismissOffsetY.value
-                        alpha = deleteAlpha.value
-                        scaleX = deleteScale.value * dragScale
-                        scaleY = deleteScale.value * dragScale
+                        scaleX = dragScale
+                        scaleY = dragScale
                     }
             ) { page ->
-                val item = if (lazyItems.itemCount > 0) lazyItems[page] else fallbackItem
-                if (item == null) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White)
-                    }
-                } else if (item.isVideo) {
+                val item = visibleMedia.getOrNull(page) ?: fallbackItem ?: return@HorizontalPager
+                if (item.isVideo) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -305,7 +343,7 @@ fun ViewerScreen(
                                 indication = null
                             ) { toggleChrome() }
                     ) {
-                        if (page == pagerState.currentPage) {
+                        if (page == pagerState.currentPage && deletingOverlayItem == null) {
                             VideoPlayerView(uri = Uri.parse(item.uri), autoPlay = true)
                         } else {
                             ZoomableImage(
@@ -328,6 +366,29 @@ fun ViewerScreen(
                     )
                 }
             }
+        }
+
+        // Deleted item zooming out & fading smoothly on top while previous photo slides in underneath!
+        deletingOverlayItem?.let { outgoing ->
+            val req = remember(outgoing.uri) {
+                ImageRequest.Builder(context)
+                    .data(Uri.parse(outgoing.uri))
+                    .size(Size(512, 512))
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = req,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = overlayScale.value
+                        scaleY = overlayScale.value
+                        alpha = overlayAlpha.value
+                    }
+            )
         }
 
         // Translucent overlay Top Bar (fade in / auto fade out like YouTube)
@@ -379,7 +440,7 @@ fun ViewerScreen(
             }
         }
 
-        // Translucent overlay Bottom Bar (fade in / auto fade out like YouTube)
+        // Translucent overlay Bottom Bar
         AnimatedVisibility(
             visible = showChrome && currentItem != null,
             enter = fadeIn(animationSpec = tween(180)),
@@ -459,7 +520,6 @@ fun ViewerScreen(
             }
         }
 
-        // Snackbar floating near bottom
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier

@@ -309,7 +309,11 @@ fun VideoPlayerView(
 
     DisposableEffect(exoPlayer) {
         onDispose {
-            exoPlayer.release()
+            runCatching {
+                exoPlayer.playWhenReady = false
+                exoPlayer.stop()
+                exoPlayer.release()
+            }
         }
     }
 

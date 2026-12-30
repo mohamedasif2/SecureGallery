@@ -3,17 +3,17 @@ package com.example.securegallery.ui.viewer
 import android.content.IntentSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
 import com.example.securegallery.data.repository.BinRepository
 import com.example.securegallery.data.repository.GalleryRepository
 import com.example.securegallery.data.repository.VaultRepository
 import com.example.securegallery.domain.model.MediaItem
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -39,13 +39,17 @@ class ViewerViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ViewerUiState())
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
 
-    val mediaPagingFlow: Flow<PagingData<MediaItem>> = galleryRepository
-        .pagedAllMedia()
-        .cachedIn(viewModelScope)
+    /**
+     * Direct immutable media list instead of PagingData prevents PagingSource invalidation
+     * stalls/ANRs when deleting items inside HorizontalPager.
+     */
+    val allMedia: StateFlow<List<MediaItem>> = galleryRepository
+        .observeAllMediaList()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun lockItem(item: MediaItem, hasMediaLocationPermission: Boolean) {
         if (_uiState.value.isLocking) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLocking = true, statusMessage = null) }
             try {
                 val result = vaultRepository.stageLockItems(
@@ -57,7 +61,7 @@ class ViewerViewModel @Inject constructor(
                         it.copy(
                             isLocking = false,
                             statusMessage = "Moved to encrypted Vault.",
-                            itemLockedAndClosed = true
+                            deletedItemId = item.id
                         )
                     }
                 } else {
@@ -84,7 +88,7 @@ class ViewerViewModel @Inject constructor(
 
     fun moveItemToBin(item: MediaItem, hasMediaLocationPermission: Boolean) {
         if (_uiState.value.isLocking) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLocking = true, statusMessage = null) }
             try {
                 val result = binRepository.stageMoveToBin(
@@ -135,33 +139,31 @@ class ViewerViewModel @Inject constructor(
             )
         }
 
-        viewModelScope.launch {
+        // Fire the UI zoom-out animation IMMEDIATELY before doing any DB cleanup so there is zero ANR!
+        if (accepted) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (isBin) "Moved to Bin (30 days)." else "Moved to encrypted Vault.",
+                    deletedItemId = originalIds.firstOrNull()
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
             if (isBin) {
                 if (accepted) {
-                    binRepository.confirmMoveToBin(originalIds)
-                    _uiState.update {
-                        it.copy(
-                            statusMessage = "Moved to Bin (30 days).",
-                            deletedItemId = originalIds.firstOrNull()
-                        )
-                    }
+                    runCatching { binRepository.confirmMoveToBin(originalIds) }
                 } else {
-                    binRepository.rollbackStagedBin(stagedIds)
+                    runCatching { binRepository.rollbackStagedBin(stagedIds) }
                     _uiState.update {
                         it.copy(statusMessage = "Delete cancelled. Original kept in gallery.")
                     }
                 }
             } else {
                 if (accepted) {
-                    vaultRepository.confirmLockCompleted(originalIds)
-                    _uiState.update {
-                        it.copy(
-                            statusMessage = "Moved to encrypted Vault.",
-                            itemLockedAndClosed = true
-                        )
-                    }
+                    runCatching { vaultRepository.confirmLockCompleted(originalIds) }
                 } else {
-                    vaultRepository.rollbackStagedLock(stagedIds)
+                    runCatching { vaultRepository.rollbackStagedLock(stagedIds) }
                     _uiState.update {
                         it.copy(statusMessage = "Lock cancelled. Original kept in gallery.")
                     }
@@ -170,16 +172,8 @@ class ViewerViewModel @Inject constructor(
         }
     }
 
-    fun clearDeletedItemEvent() {
-        _uiState.update { it.copy(deletedItemId = null) }
-    }
-
-    fun clearStatusMessage() {
-        _uiState.update { it.copy(statusMessage = null) }
-    }
-
     fun toggleFavorite(item: MediaItem, onUpdated: (Boolean) -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             galleryRepository.toggleFavorite(item.id, item.isFavorite)
             val newState = !item.isFavorite
             onUpdated(newState)
@@ -190,9 +184,16 @@ class ViewerViewModel @Inject constructor(
     }
 
     fun loadSingleMedia(mediaId: Long, onLoaded: (MediaItem?) -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             onLoaded(galleryRepository.getMediaById(mediaId))
         }
     }
-}
 
+    fun clearDeletedItemEvent() {
+        _uiState.update { it.copy(deletedItemId = null) }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+}
