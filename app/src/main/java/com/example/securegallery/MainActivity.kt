@@ -48,12 +48,13 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val themeMode by appPreferences.themeMode.collectAsStateWithLifecycle()
+            val dynamicColor by appPreferences.dynamicColor.collectAsStateWithLifecycle()
             val darkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
             }
-            SecureGalleryTheme(darkTheme = darkTheme) {
+            SecureGalleryTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
                 var permissionState by remember {
                     mutableStateOf(PermissionManager.checkState(this))
                 }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -139,14 +140,14 @@ fun AlbumsScreen(
     ) { innerPadding ->
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Google Photos–style 2×2 quick shortcut tiles
+            // Spec §7: Top row of four large buttons: Favourites, Trash, Locked, Archive
             item(key = "categories_grid", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -155,33 +156,33 @@ fun AlbumsScreen(
                     ) {
                         CategoryTile(
                             icon = Icons.Rounded.Favorite,
-                            label = "Favorites",
+                            label = "Favourites",
                             count = favCount.size,
                             modifier = Modifier.weight(1f)
-                        ) { onOpenCategory("favorites", "Favorites") }
+                        ) { onOpenCategory("favorites", "Favourites") }
                         CategoryTile(
-                            icon = Icons.Rounded.Videocam,
-                            label = "Videos",
-                            count = videoCount.size,
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = "Trash",
+                            count = -1,
                             modifier = Modifier.weight(1f)
-                        ) { onOpenCategory("videos", "Videos") }
+                        ) { onOpenBin() }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CategoryTile(
-                            icon = Icons.Rounded.PhotoCamera,
-                            label = "Camera",
-                            count = cameraCount.size,
+                            icon = Icons.Rounded.Lock,
+                            label = "Locked",
+                            count = -1,
                             modifier = Modifier.weight(1f)
-                        ) { onOpenCategory("camera", "Camera") }
+                        ) { onOpenVault() }
                         CategoryTile(
-                            icon = Icons.Rounded.Screenshot,
-                            label = "Screenshots",
-                            count = screenshotCount.size,
+                            icon = Icons.Rounded.Archive,
+                            label = "Archive",
+                            count = downloadCount.size,
                             modifier = Modifier.weight(1f)
-                        ) { onOpenCategory("screenshots", "Screenshots") }
+                        ) { onOpenCategory("downloads", "Archive") }
                     }
                 }
             }
@@ -294,11 +295,13 @@ private fun CategoryTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    "$count",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (count >= 0) {
+                    Text(
+                        "$count",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateLeft
@@ -99,6 +103,9 @@ fun PhotoEditorScreen(
     var contrast by remember { mutableFloatStateOf(1f) }   // 0.5..2.0
     var selectedFilter by remember { mutableStateOf(EditorFilter.ORIGINAL) }
     var cropMode by remember { mutableStateOf(CropMode.ORIGINAL) }
+    var saturation by remember { mutableFloatStateOf(1f) }
+    var activeTab by remember { mutableIntStateOf(0) } // 0: Crop, 1: Adjust, 2: Filters
+    var showOriginalCompare by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
     LaunchedEffect(mediaUriString) {
@@ -111,7 +118,7 @@ fun PhotoEditorScreen(
         }
     }
 
-    val previewBitmap = remember(originalBitmap, rotationDegrees, flipH, flipV, brightness, contrast, selectedFilter, cropMode) {
+    val previewBitmap = remember(originalBitmap, rotationDegrees, flipH, flipV, brightness, contrast, saturation, selectedFilter, cropMode) {
         originalBitmap?.let { src ->
             applyEdits(
                 src = src,
@@ -120,6 +127,7 @@ fun PhotoEditorScreen(
                 flipV = flipV,
                 brightness = brightness,
                 contrast = contrast,
+                saturation = saturation,
                 filter = selectedFilter,
                 cropRatio = cropMode.ratio
             )
@@ -139,8 +147,8 @@ fun PhotoEditorScreen(
                 ),
                 title = { Text("Edit") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Cancel")
+                    TextButton(onClick = onBack) {
+                        Text("Cancel", color = Color.White)
                     }
                 },
                 actions = {
@@ -151,23 +159,21 @@ fun PhotoEditorScreen(
                             modifier = Modifier.padding(end = 16.dp)
                         )
                     } else {
-                        IconButton(
+                        Button(
                             enabled = previewBitmap != null,
                             onClick = {
-                                val bmp = previewBitmap ?: return@IconButton
+                                val bmp = previewBitmap ?: return@Button
                                 isSaving = true
                                 scope.launch {
                                     val saved = saveEditedCopy(context, bmp, displayName)
                                     isSaving = false
-                                    if (saved) {
-                                        onSaved()
-                                    } else {
-                                        snackbarHostState.showSnackbar("Failed to save edited copy.")
-                                    }
+                                    if (saved) onSaved()
+                                    else snackbarHostState.showSnackbar("Failed to save edited copy.")
                                 }
-                            }
+                            },
+                            modifier = Modifier.padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Rounded.Save, contentDescription = "Save copy")
+                            Text("Save copy")
                         }
                     }
                 }
@@ -180,20 +186,30 @@ fun PhotoEditorScreen(
                 .background(Color.Black)
                 .padding(innerPadding)
         ) {
+            // Hold photo to compare with untouched original
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                showOriginalCompare = true
+                                tryAwaitRelease()
+                                showOriginalCompare = false
+                            }
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = previewBitmap
+                val bmp = if (showOriginalCompare) originalBitmap else previewBitmap
                 if (bmp == null) {
                     CircularProgressIndicator(color = Color.White)
                 } else {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Edited preview",
+                        contentDescription = "Edited preview (hold to compare)",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -205,68 +221,73 @@ fun PhotoEditorScreen(
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Transform actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    IconButton(onClick = { rotationDegrees = (rotationDegrees - 90 + 360) % 360 }) {
-                        Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = "Rotate left")
+                when (activeTab) {
+                    0 -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            IconButton(onClick = { rotationDegrees = (rotationDegrees - 90 + 360) % 360 }) {
+                                Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = "Rotate left")
+                            }
+                            IconButton(onClick = { rotationDegrees = (rotationDegrees + 90) % 360 }) {
+                                Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = "Rotate right")
+                            }
+                            IconButton(onClick = { flipH = !flipH }) {
+                                Icon(Icons.Rounded.Flip, contentDescription = "Flip horizontal")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CropMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = cropMode == mode,
+                                    onClick = { cropMode = mode },
+                                    label = { Text(mode.label) }
+                                )
+                            }
+                        }
                     }
-                    IconButton(onClick = { rotationDegrees = (rotationDegrees + 90) % 360 }) {
-                        Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = "Rotate right")
+                    1 -> {
+                        Text("Brightness", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -100f..100f)
+                        Text("Contrast", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = contrast, onValueChange = { contrast = it }, valueRange = 0.5f..2.0f)
+                        Text("Saturation", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = saturation, onValueChange = { saturation = it }, valueRange = 0f..2.0f)
                     }
-                    IconButton(onClick = { flipH = !flipH }) {
-                        Icon(Icons.Rounded.Flip, contentDescription = "Flip horizontal")
-                    }
-                    IconButton(onClick = {
-                        val values = CropMode.entries
-                        cropMode = values[(values.indexOf(cropMode) + 1) % values.size]
-                    }) {
-                        Icon(Icons.Rounded.Crop, contentDescription = "Crop ratio: ${cropMode.label}")
+                    else -> {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EditorFilter.entries.forEach { filter ->
+                                FilterChip(
+                                    selected = selectedFilter == filter,
+                                    onClick = { selectedFilter = filter },
+                                    label = { Text(filter.label) }
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Crop label
+                // Spec §9 bottom tabs: Crop, Adjust, Filters
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CropMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = cropMode == mode,
-                            onClick = { cropMode = mode },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-
-                // Brightness / Contrast
-                Text("Brightness", style = MaterialTheme.typography.labelSmall)
-                Slider(
-                    value = brightness,
-                    onValueChange = { brightness = it },
-                    valueRange = -100f..100f
-                )
-                Text("Contrast", style = MaterialTheme.typography.labelSmall)
-                Slider(
-                    value = contrast,
-                    onValueChange = { contrast = it },
-                    valueRange = 0.5f..2.0f
-                )
-
-                // Filters
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    EditorFilter.entries.forEach { filter ->
+                    listOf("Crop", "Adjust", "Filters").forEachIndexed { idx, label ->
                         FilterChip(
-                            selected = selectedFilter == filter,
-                            onClick = { selectedFilter = filter },
-                            label = { Text(filter.label) }
+                            selected = activeTab == idx,
+                            onClick = { activeTab = idx },
+                            label = { Text(label) }
                         )
                     }
                 }
@@ -282,6 +303,7 @@ private fun applyEdits(
     flipV: Boolean,
     brightness: Float,
     contrast: Float,
+    saturation: Float,
     filter: EditorFilter,
     cropRatio: Float?
 ): Bitmap {
@@ -309,6 +331,7 @@ private fun applyEdits(
     val output = Bitmap.createBitmap(cropped.width, cropped.height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(output)
     val cm = ColorMatrix()
+    cm.setSaturation(saturation)
 
     when (filter) {
         EditorFilter.ORIGINAL -> Unit

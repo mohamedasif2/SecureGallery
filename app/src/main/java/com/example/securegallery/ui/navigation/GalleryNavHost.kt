@@ -1,21 +1,52 @@
 package com.example.securegallery.ui.navigation
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PhotoAlbum
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -30,6 +61,7 @@ import com.example.securegallery.ui.albums.AlbumDetailScreen
 import com.example.securegallery.ui.albums.AlbumsScreen
 import com.example.securegallery.ui.albums.CategoryMediaScreen
 import com.example.securegallery.ui.bin.BinScreen
+import com.example.securegallery.ui.create.CreateScreen
 import com.example.securegallery.ui.editor.PhotoEditorScreen
 import com.example.securegallery.ui.search.SearchScreen
 import com.example.securegallery.ui.settings.SettingsScreen
@@ -41,6 +73,7 @@ import com.example.securegallery.ui.viewer.ViewerScreen
 object Routes {
     const val TIMELINE = "timeline"
     const val ALBUMS = "albums"
+    const val CREATE = "create"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val VAULT = "vault"
@@ -69,18 +102,18 @@ object Routes {
     fun vaultViewer(vaultId: String): String = "vault_viewer/${Uri.encode(vaultId)}"
 }
 
-private data class BottomTab(
+private data class PillTab(
     val route: String,
     val label: String,
-    val icon: ImageVector
+    val iconOutlined: ImageVector,
+    val iconFilled: ImageVector
 )
 
-// Vault & Bin are intentionally kept OUT of the bottom navigation bar.
-private val bottomTabs = listOf(
-    BottomTab(Routes.TIMELINE, "Photos", Icons.Rounded.PhotoLibrary),
-    BottomTab(Routes.ALBUMS, "Collections", Icons.Rounded.PhotoAlbum),
-    BottomTab(Routes.SEARCH, "Search", Icons.Rounded.Search),
-    BottomTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings)
+// Spec: floating pill with 3 tabs (Photos, Collections, Create) + separate round Search button.
+private val pillTabs = listOf(
+    PillTab(Routes.TIMELINE, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    PillTab(Routes.ALBUMS, "Collections", Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
+    PillTab(Routes.CREATE, "Create", Icons.Outlined.AddBox, Icons.Filled.AddBox)
 )
 
 @Composable
@@ -92,46 +125,20 @@ fun GalleryNavHost(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in bottomTabs.map { it.route }
+    var timelineSelectionActive by remember { mutableStateOf(false) }
 
-    Scaffold(
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer,
-                    tonalElevation = 0.dp
-                ) {
-                    val destination = backStackEntry?.destination
-                    bottomTabs.forEach { tab ->
-                        val selected = destination?.hierarchy?.any { it.route == tab.route } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = false
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = tab.route != Routes.VAULT
-                                }
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) },
-                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                indicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
+    val showFloatingNav = currentRoute in pillTabs.map { it.route } &&
+        !(currentRoute == Routes.TIMELINE && timelineSelectionActive)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         NavHost(
             navController = navController,
             startDestination = Routes.TIMELINE,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             composable(Routes.TIMELINE) {
                 TimelineScreen(
@@ -139,6 +146,18 @@ fun GalleryNavHost(
                     onManageAccess = onManageAccess,
                     onOpenMedia = { mediaId ->
                         navController.navigate(Routes.viewer(mediaId))
+                    },
+                    onOpenCreate = {
+                        navController.navigate(Routes.CREATE) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = false }
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenSettings = {
+                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
+                    onSelectionModeChanged = { active ->
+                        timelineSelectionActive = active
                     }
                 )
             }
@@ -155,12 +174,19 @@ fun GalleryNavHost(
                         navController.navigate(Routes.category(category, title))
                     },
                     onOpenVault = {
-                        navController.navigate(Routes.VAULT) {
-                            launchSingleTop = true
-                        }
+                        navController.navigate(Routes.VAULT) { launchSingleTop = true }
                     },
                     onOpenBin = {
-                        navController.navigate(Routes.BIN) {
+                        navController.navigate(Routes.BIN) { launchSingleTop = true }
+                    }
+                )
+            }
+
+            composable(Routes.CREATE) {
+                CreateScreen(
+                    onOpenCollections = {
+                        navController.navigate(Routes.ALBUMS) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = false }
                             launchSingleTop = true
                         }
                     }
@@ -178,17 +204,13 @@ fun GalleryNavHost(
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     onOpenBin = {
-                        navController.navigate(Routes.BIN) {
-                            launchSingleTop = true
-                        }
+                        navController.navigate(Routes.BIN) { launchSingleTop = true }
                     }
                 )
             }
 
             composable(Routes.BIN) {
-                BinScreen(
-                    onBack = { navController.popBackStack() }
-                )
+                BinScreen(onBack = { navController.popBackStack() })
             }
 
             composable(
@@ -307,6 +329,97 @@ fun GalleryNavHost(
                     vaultId = vaultId,
                     onBack = { navController.popBackStack() }
                 )
+            }
+        }
+
+        // Floating pill bottom nav (Photos, Collections, Create) + separate round Search button
+        AnimatedVisibility(
+            visible = showFloatingNav,
+            enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
+                    tonalElevation = 3.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val destination = backStackEntry?.destination
+                        pillTabs.forEach { tab ->
+                            val selected = destination?.hierarchy?.any { it.route == tab.route } == true
+                            Row(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        navController.navigate(tab.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = false
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = tab.route != Routes.VAULT
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.iconFilled else tab.iconOutlined,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Separate round Search button right of the floating pill
+                Surface(
+                    onClick = { navController.navigate(Routes.SEARCH) { launchSingleTop = true } },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
+                    tonalElevation = 3.dp,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .semantics { contentDescription = "Search" }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
             }
         }
     }

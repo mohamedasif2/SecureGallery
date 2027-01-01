@@ -237,41 +237,59 @@ fun VaultScreen(
                 }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                items(items = items, key = { it.vaultId }) { item ->
-                    val thumbnailRequest = remember(item.vaultId, item.encryptedFilePath) {
-                        VaultThumbnailRequest(
-                            vaultId = item.vaultId,
-                            encryptedFilePath = item.encryptedFilePath,
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Files here are encrypted on this device only. Uninstalling the app or clearing its data permanently deletes locked files.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(items = items, key = { it.vaultId }) { item ->
+                        val thumbnailRequest = remember(item.vaultId, item.encryptedFilePath) {
+                            VaultThumbnailRequest(
+                                vaultId = item.vaultId,
+                                encryptedFilePath = item.encryptedFilePath,
+                                isVideo = item.isVideo,
+                                mimeType = item.mimeType
+                            )
+                        }
+
+                        MediaGridTile(
+                            model = thumbnailRequest,
                             isVideo = item.isVideo,
-                            mimeType = item.mimeType
+                            durationMs = item.durationMs,
+                            hasLocation = item.latitude != null && item.longitude != null,
+                            isSelected = item.vaultId in uiState.selectedVaultIds,
+                            selectionMode = selectionMode,
+                            disableDiskCache = true, // NEVER write plaintext vault thumbnails to disk!
+                            onClick = {
+                                if (selectionMode) {
+                                    viewModel.toggleSelection(item.vaultId)
+                                } else {
+                                    onOpenVaultItem(item.vaultId)
+                                }
+                            },
+                            onLongClick = { viewModel.toggleSelection(item.vaultId) }
                         )
                     }
-
-                    MediaGridTile(
-                        model = thumbnailRequest,
-                        isVideo = item.isVideo,
-                        durationMs = item.durationMs,
-                        hasLocation = item.latitude != null && item.longitude != null,
-                        isSelected = item.vaultId in uiState.selectedVaultIds,
-                        selectionMode = selectionMode,
-                        disableDiskCache = true, // NEVER write plaintext vault thumbnails to disk!
-                        onClick = {
-                            if (selectionMode) {
-                                viewModel.toggleSelection(item.vaultId)
-                            } else {
-                                onOpenVaultItem(item.vaultId)
-                            }
-                        },
-                        onLongClick = { viewModel.toggleSelection(item.vaultId) }
-                    )
                 }
             }
         }

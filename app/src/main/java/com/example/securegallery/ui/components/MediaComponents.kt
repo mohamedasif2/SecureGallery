@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -81,6 +82,7 @@ fun MediaGridTile(
     isVideo: Boolean,
     durationMs: Long?,
     hasLocation: Boolean,
+    isFavorite: Boolean = false,
     isSelected: Boolean,
     selectionMode: Boolean,
     disableDiskCache: Boolean = false,
@@ -157,6 +159,18 @@ fun MediaGridTile(
                     style = MaterialTheme.typography.labelSmall
                 )
             }
+        }
+
+        if (isFavorite) {
+            Icon(
+                imageVector = Icons.Rounded.Favorite,
+                contentDescription = "Favourite",
+                tint = Color(0xFFFF6B81),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .size(15.dp)
+            )
         }
 
         if (hasLocation) {
@@ -399,7 +413,7 @@ fun PermissionRequestScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Secure Gallery reads your media in read-only mode so original files and EXIF metadata are never modified. Location permission is requested to read photo GPS dates and places accurately.",
+            text = "Gallery reads your media in read-only mode so original files and EXIF metadata are never modified. Location access is requested so GPS place names can be displayed accurately.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

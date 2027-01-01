@@ -21,33 +21,50 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
-/**
- * Pre-chunked immutable rows for ultra-smooth 60/120fps LazyColumn scrolling.
- * Zero Paging null placeholders, zero dynamic span recalculation, and precomputed
- * date labels so scrolling & fast-bar scrubbing do zero date formatting on the UI thread.
- */
+data class MemoryCard(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val items: List<MediaItem>
+)
+
 sealed interface TimelineRow {
     val stableKey: String
     val dateLabel: String
+    val monthYearLabel: String
+
+    data class MemoriesStrip(
+        val cards: List<MemoryCard>
+    ) : TimelineRow {
+        override val stableKey: String = "memories_strip"
+        override val dateLabel: String = "Memories"
+        override val monthYearLabel: String = "Memories"
+    }
 
     data class Header(
         override val stableKey: String,
         val title: String,
-        override val dateLabel: String
+        val placeHint: String?,
+        val dayItemIds: List<Long>,
+        override val dateLabel: String,
+        override val monthYearLabel: String
     ) : TimelineRow
 
     data class GridRow(
         override val stableKey: String,
         val items: List<MediaItem>,
-        override val dateLabel: String
+        override val dateLabel: String,
+        override val monthYearLabel: String
     ) : TimelineRow
 
     data class ListRow(
         override val stableKey: String,
         val item: MediaItem,
-        override val dateLabel: String
+        override val dateLabel: String,
+        override val monthYearLabel: String
     ) : TimelineRow
 }
 
@@ -82,15 +99,17 @@ class TimelineViewModel @Inject constructor(
     val uiState: StateFlow<TimelineUiState> = _uiState.asStateFlow()
 
     val isListView: StateFlow<Boolean> = appPreferences.isListView
+    val gridColumns: StateFlow<Int> = appPreferences.gridColumns
 
     val customAlbums: StateFlow<List<CustomAlbum>> = galleryRepository.observeCustomAlbums()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val timelineRows: StateFlow<List<TimelineRow>> = combine(
         galleryRepository.observeAllMediaList(),
-        appPreferences.isListView
-    ) { items, listView ->
-        buildTimelineRows(items, listView)
+        appPreferences.isListView,
+        appPreferences.gridColumns
+    ) { items, listView, cols ->
+        buildTimelineRows(items, listView, cols.coerceIn(2, 5))
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -98,64 +117,140 @@ class TimelineViewModel @Inject constructor(
     val totalCount: StateFlow<Int> = galleryRepository.observeTotalCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    val pendingExifCount: StateFlow<Int> = galleryRepository.observePendingExifCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
-
-    private fun buildTimelineRows(items: List<MediaItem>, listView: Boolean): List<TimelineRow> {
+    private fun buildTimelineRows(
+        items: List<MediaItem>,
+        listView: Boolean,
+        columns: Int
+    ): List<TimelineRow> {
         if (items.isEmpty()) return emptyList()
         val result = ArrayList<TimelineRow>(items.size / 3 + 32)
-        var currentDayKey = ""
-        var currentLabel = ""
-        val rowBuffer = ArrayList<MediaItem>(GRID_COLUMNS)
 
-        fun flushGridRow() {
-            if (rowBuffer.isEmpty()) return
-            val firstId = rowBuffer[0].id
-            result.add(
-                TimelineRow.GridRow(
-                    stableKey = "g_${firstId}_${rowBuffer.size}",
-                    items = ArrayList(rowBuffer),
-                    dateLabel = currentLabel
-                )
-            )
-            rowBuffer.clear()
+        // Build lightweight local Memories strip (zero network, never touches Locked folder)
+        val memories = buildMemories(items)
+        if (memories.isNotEmpty()) {
+            result.add(TimelineRow.MemoriesStrip(memories))
         }
 
+        // Group items by day keeping newest-first order
+        val dayOrder = LinkedHashMap<String, MutableList<MediaItem>>()
         for (item in items) {
             val dayKey = DateFormatters.formatDateKey(item.effectiveDate).toString()
-            if (dayKey != currentDayKey) {
-                if (!listView) flushGridRow()
-                currentDayKey = dayKey
-                currentLabel = DateFormatters.formatSectionHeader(item.effectiveDate)
-                result.add(
-                    TimelineRow.Header(
-                        stableKey = "h_$dayKey",
-                        title = currentLabel,
-                        dateLabel = currentLabel
-                    )
-                )
+            dayOrder.getOrPut(dayKey) { ArrayList() }.add(item)
+        }
+
+        for ((dayKey, dayItems) in dayOrder) {
+            val first = dayItems.first()
+            val label = DateFormatters.formatSectionHeader(first.effectiveDate)
+            val monthYear = DateFormatters.formatMonthYear(first.effectiveDate)
+            val placeHint = dayItems.firstNotNullOfOrNull { item ->
+                if (item.latitude != null && item.longitude != null) {
+                    DateFormatters.formatGps(item.latitude, item.longitude)
+                } else null
             }
-            if (listView) {
-                result.add(
-                    TimelineRow.ListRow(
-                        stableKey = "l_${item.id}",
-                        item = item,
-                        dateLabel = currentLabel
-                    )
+
+            result.add(
+                TimelineRow.Header(
+                    stableKey = "h_$dayKey",
+                    title = label,
+                    placeHint = placeHint,
+                    dayItemIds = dayItems.map { it.id },
+                    dateLabel = label,
+                    monthYearLabel = monthYear
                 )
+            )
+
+            if (listView) {
+                for (item in dayItems) {
+                    result.add(
+                        TimelineRow.ListRow(
+                            stableKey = "l_${item.id}",
+                            item = item,
+                            dateLabel = label,
+                            monthYearLabel = monthYear
+                        )
+                    )
+                }
             } else {
-                rowBuffer.add(item)
-                if (rowBuffer.size == GRID_COLUMNS) {
-                    flushGridRow()
+                val chunks = dayItems.chunked(columns)
+                for (chunk in chunks) {
+                    result.add(
+                        TimelineRow.GridRow(
+                            stableKey = "g_${columns}_${chunk.first().id}_${chunk.size}",
+                            items = chunk,
+                            dateLabel = label,
+                            monthYearLabel = monthYear
+                        )
+                    )
                 }
             }
         }
-        if (!listView) flushGridRow()
         return result
+    }
+
+    private fun buildMemories(items: List<MediaItem>): List<MemoryCard> {
+        val cards = mutableListOf<MemoryCard>()
+        val today = LocalDate.now()
+
+        val oneYearAgo = items.filter {
+            val d = DateFormatters.formatDateKey(it.effectiveDate)
+            d.month == today.month && kotlin.math.abs(d.dayOfMonth - today.dayOfMonth) <= 3 && d.year < today.year
+        }.take(10)
+        if (oneYearAgo.isNotEmpty()) {
+            val yearsAgo = (today.year - DateFormatters.formatDateKey(oneYearAgo.first().effectiveDate).year).coerceAtLeast(1)
+            cards.add(
+                MemoryCard(
+                    id = "on_this_day",
+                    title = "$yearsAgo year${if (yearsAgo > 1) "s" else ""} ago",
+                    subtitle = "On this day",
+                    items = oneYearAgo
+                )
+            )
+        }
+
+        val favorites = items.filter { it.isFavorite }.take(12)
+        if (favorites.size >= 2) {
+            cards.add(
+                MemoryCard(
+                    id = "favorites_memory",
+                    title = "Favourites",
+                    subtitle = "${favorites.size} saved moments",
+                    items = favorites
+                )
+            )
+        }
+
+        val recent = items.filter { !it.isVideo }.take(8)
+        if (recent.size >= 3) {
+            cards.add(
+                MemoryCard(
+                    id = "recent_highlights",
+                    title = "Recent highlights",
+                    subtitle = "Latest shots",
+                    items = recent
+                )
+            )
+        }
+        return cards
+    }
+
+    fun setGridColumns(columns: Int) {
+        appPreferences.setListView(false)
+        appPreferences.setGridColumns(columns)
     }
 
     fun toggleListView() {
         appPreferences.setListView(!appPreferences.isListView.value)
+    }
+
+    fun toggleSelectDay(dayItemIds: List<Long>) {
+        if (dayItemIds.isEmpty()) return
+        _uiState.update { state ->
+            val updated = state.selectedIds.toMutableSet()
+            val allSelected = dayItemIds.all { it in updated }
+            if (allSelected) updated.removeAll(dayItemIds.toSet())
+            else updated.addAll(dayItemIds)
+            state.copy(selectedIds = updated)
+        }
     }
 
     fun favoriteSelected() {
@@ -164,10 +259,7 @@ class TimelineViewModel @Inject constructor(
         viewModelScope.launch {
             galleryRepository.setFavoriteBatch(ids, favorite = true)
             _uiState.update {
-                it.copy(
-                    selectedIds = emptySet(),
-                    statusMessage = "Added ${ids.size} item(s) to Favorites."
-                )
+                it.copy(selectedIds = emptySet(), statusMessage = "Added ${ids.size} item(s) to Favourites.")
             }
         }
     }
@@ -178,10 +270,7 @@ class TimelineViewModel @Inject constructor(
         viewModelScope.launch {
             galleryRepository.addMediaToCustomAlbum(albumId, ids)
             _uiState.update {
-                it.copy(
-                    selectedIds = emptySet(),
-                    statusMessage = "Added ${ids.size} item(s) to album."
-                )
+                it.copy(selectedIds = emptySet(), statusMessage = "Added ${ids.size} item(s) to album.")
             }
         }
     }
@@ -193,12 +282,6 @@ class TimelineViewModel @Inject constructor(
 
     fun triggerSync(replace: Boolean = false) {
         galleryRepository.triggerSync(replace = replace)
-    }
-
-    fun onLocationPermissionGranted() {
-        viewModelScope.launch {
-            galleryRepository.rescanExifAndGps()
-        }
     }
 
     fun toggleSelection(id: Long) {
@@ -217,7 +300,7 @@ class TimelineViewModel @Inject constructor(
         val ids = _uiState.value.selectedIds.toList()
         if (ids.isEmpty() || _uiState.value.isBusy) return
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusy = true, statusMessage = null) }
             try {
                 val items = galleryRepository.getMediaByIds(ids)
@@ -230,7 +313,7 @@ class TimelineViewModel @Inject constructor(
                         it.copy(
                             selectedIds = emptySet(),
                             isBusy = false,
-                            statusMessage = "Locked ${result.stagedVaultIds.size} item(s) to Vault."
+                            statusMessage = "Moved ${result.stagedVaultIds.size} item(s) to Locked folder."
                         )
                     }
                 } else if (result.deleteIntentSender != null) {
@@ -250,10 +333,7 @@ class TimelineViewModel @Inject constructor(
                 }
             } catch (t: Throwable) {
                 _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "Failed to lock items: ${t.localizedMessage ?: "Unknown error"}"
-                    )
+                    it.copy(isBusy = false, statusMessage = "Failed to lock items: ${t.localizedMessage ?: "Unknown error"}")
                 }
             }
         }
@@ -263,7 +343,7 @@ class TimelineViewModel @Inject constructor(
         val ids = _uiState.value.selectedIds.toList()
         if (ids.isEmpty() || _uiState.value.isBusy) return
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusy = true, statusMessage = null) }
             try {
                 val items = galleryRepository.getMediaByIds(ids)
@@ -276,7 +356,7 @@ class TimelineViewModel @Inject constructor(
                         it.copy(
                             selectedIds = emptySet(),
                             isBusy = false,
-                            statusMessage = "Moved ${result.stagedBinIds.size} item(s) to Bin (30 days)."
+                            statusMessage = "Moved ${result.stagedBinIds.size} item(s) to Trash."
                         )
                     }
                 } else if (result.deleteIntentSender != null) {
@@ -296,10 +376,7 @@ class TimelineViewModel @Inject constructor(
                 }
             } catch (t: Throwable) {
                 _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "Failed to move to Bin: ${t.localizedMessage ?: "Unknown error"}"
-                    )
+                    it.copy(isBusy = false, statusMessage = "Failed to move to Trash: ${t.localizedMessage ?: "Unknown error"}")
                 }
             }
         }
@@ -309,38 +386,28 @@ class TimelineViewModel @Inject constructor(
         val pending = _uiState.value.pendingDelete ?: return
         _uiState.update { it.copy(pendingDelete = null) }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             when (pending.kind) {
                 PendingDeleteKind.LOCK_TO_VAULT -> {
                     if (accepted) {
-                        vaultRepository.confirmLockCompleted(pending.stagedOriginalIds)
+                        runCatching { vaultRepository.confirmLockCompleted(pending.stagedOriginalIds) }
                         _uiState.update {
-                            it.copy(
-                                selectedIds = emptySet(),
-                                statusMessage = "Moved ${pending.stagedIds.size} item(s) to Vault."
-                            )
+                            it.copy(selectedIds = emptySet(), statusMessage = "Moved ${pending.stagedIds.size} item(s) to Locked folder.")
                         }
                     } else {
-                        vaultRepository.rollbackStagedLock(pending.stagedIds)
-                        _uiState.update {
-                            it.copy(statusMessage = "Lock cancelled. Originals kept in gallery.")
-                        }
+                        runCatching { vaultRepository.rollbackStagedLock(pending.stagedIds) }
+                        _uiState.update { it.copy(statusMessage = "Cancelled. Originals kept in gallery.") }
                     }
                 }
                 PendingDeleteKind.MOVE_TO_BIN -> {
                     if (accepted) {
-                        binRepository.confirmMoveToBin(pending.stagedOriginalIds)
+                        runCatching { binRepository.confirmMoveToBin(pending.stagedOriginalIds) }
                         _uiState.update {
-                            it.copy(
-                                selectedIds = emptySet(),
-                                statusMessage = "Moved ${pending.stagedIds.size} item(s) to Bin (30 days)."
-                            )
+                            it.copy(selectedIds = emptySet(), statusMessage = "Moved ${pending.stagedIds.size} item(s) to Trash.")
                         }
                     } else {
-                        binRepository.rollbackStagedBin(pending.stagedIds)
-                        _uiState.update {
-                            it.copy(statusMessage = "Delete cancelled. Originals kept in gallery.")
-                        }
+                        runCatching { binRepository.rollbackStagedBin(pending.stagedIds) }
+                        _uiState.update { it.copy(statusMessage = "Delete cancelled. Originals kept in gallery.") }
                     }
                 }
             }
@@ -349,9 +416,5 @@ class TimelineViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
-    }
-
-    companion object {
-        const val GRID_COLUMNS = 4
     }
 }

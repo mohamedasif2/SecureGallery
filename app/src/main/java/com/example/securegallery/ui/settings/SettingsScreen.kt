@@ -62,10 +62,13 @@ class SettingsViewModel @Inject constructor(
 
     val themeMode: StateFlow<AppThemeMode> = appPreferences.themeMode
     val isListView: StateFlow<Boolean> = appPreferences.isListView
+    val dynamicColor: StateFlow<Boolean> = appPreferences.dynamicColor
 
     fun setThemeMode(mode: AppThemeMode) = appPreferences.setThemeMode(mode)
 
     fun setListView(listView: Boolean) = appPreferences.setListView(listView)
+
+    fun setDynamicColor(enabled: Boolean) = appPreferences.setDynamicColor(enabled)
 
     suspend fun clearThumbnailCache() = withContext(Dispatchers.IO) {
         val loader = Coil.imageLoader(context)
@@ -82,6 +85,7 @@ fun SettingsScreen(
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val isListView by viewModel.isListView.collectAsStateWithLifecycle()
+    val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -126,6 +130,25 @@ fun SettingsScreen(
                                 label = { Text(mode.label) }
                             )
                         }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Dynamic colour", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Match accent colours to your wallpaper (Android 12+)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = dynamicColor,
+                            onCheckedChange = viewModel::setDynamicColor
+                        )
                     }
                     HorizontalDivider()
                     Row(

@@ -20,9 +20,12 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,12 +41,16 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -104,6 +111,7 @@ fun ViewerScreen(
     var showChrome by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var showMetadataSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var fallbackItem by remember { mutableStateOf<MediaItem?>(null) }
     var scrolledToInitial by remember(initialMediaId) { mutableStateOf(false) }
     var slideshowPlaying by remember { mutableStateOf(false) }
@@ -462,72 +470,7 @@ fun ViewerScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (pageCount > 1) {
-                    IconButton(onClick = {
-                        interactionTick++
-                        slideshowPlaying = !slideshowPlaying
-                    }) {
-                        Icon(
-                            imageVector = if (slideshowPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (slideshowPlaying) "Stop slideshow" else "Start slideshow",
-                            tint = Color.White
-                        )
-                    }
-                }
-                currentItem?.let {
-                    IconButton(onClick = {
-                        interactionTick++
-                        showMetadataSheet = true
-                    }) {
-                        Icon(Icons.Rounded.Info, contentDescription = "Details", tint = Color.White)
-                    }
-                }
-            }
-        }
-
-        // Google Photos–style floating rounded pill Bottom Bar
-        AnimatedVisibility(
-            visible = showChrome && currentItem != null,
-            enter = fadeIn(animationSpec = tween(180)),
-            exit = fadeOut(animationSpec = tween(300)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            currentItem?.let { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            color = Color(0xCC1E1F22),
-                            shape = RoundedCornerShape(999.dp)
-                        )
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            interactionTick++
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = item.mimeType
-                                putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share")) }
-                        }
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
-                    }
-                    if (!item.isVideo) {
-                        IconButton(onClick = {
-                            interactionTick++
-                            onEditPhoto(item.uri, item.displayName)
-                        }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = Color.White)
-                        }
-                    }
+                currentItem?.let { item ->
                     IconButton(
                         onClick = {
                             interactionTick++
@@ -538,9 +481,96 @@ fun ViewerScreen(
                     ) {
                         Icon(
                             imageVector = if (isCurrentFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (isCurrentFavorite) Color(0xFFFB7185) else Color.White
+                            contentDescription = "Favourite",
+                            tint = if (isCurrentFavorite) Color(0xFFFF6B81) else Color.White
                         )
+                    }
+                    Box {
+                        IconButton(onClick = {
+                            interactionTick++
+                            showOverflowMenu = true
+                        }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Details") },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showMetadataSheet = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move to Locked folder") },
+                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    pendingSnapshotItem = item
+                                    pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
+                                    viewModel.lockItem(item, hasMediaLocationPermission)
+                                }
+                            )
+                            if (pageCount > 1) {
+                                DropdownMenuItem(
+                                    text = { Text(if (slideshowPlaying) "Stop slideshow" else "Slideshow") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (slideshowPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        slideshowPlaying = !slideshowPlaying
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Spec §6: Bottom bar with Share, Edit, Add to (Locked), Trash — with labels under icons!
+        AnimatedVisibility(
+            visible = showChrome && currentItem != null,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(300)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            currentItem?.let { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            color = Color(0xCC1E1F20),
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ViewerBarAction(Icons.Rounded.Share, "Share") {
+                        interactionTick++
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = item.mimeType
+                            putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share")) }
+                    }
+                    if (!item.isVideo) {
+                        ViewerBarAction(Icons.Rounded.Edit, "Edit") {
+                            interactionTick++
+                            onEditPhoto(item.uri, item.displayName)
+                        }
                     }
                     if (uiState.isLocking || isAnimatingDelete) {
                         CircularProgressIndicator(
@@ -549,26 +579,17 @@ fun ViewerScreen(
                             modifier = Modifier.size(22.dp)
                         )
                     } else {
-                        IconButton(
-                            onClick = {
-                                interactionTick++
-                                // Snapshot item & index BEFORE OS dialog opens so animation is always exact!
-                                pendingSnapshotItem = item
-                                pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
-                                viewModel.moveItemToBin(item, hasMediaLocationPermission)
-                            }
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move to Bin", tint = Color.White)
+                        ViewerBarAction(Icons.Rounded.Lock, "Lock") {
+                            interactionTick++
+                            pendingSnapshotItem = item
+                            pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
+                            viewModel.lockItem(item, hasMediaLocationPermission)
                         }
-                        IconButton(
-                            onClick = {
-                                interactionTick++
-                                pendingSnapshotItem = item
-                                pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
-                                viewModel.lockItem(item, hasMediaLocationPermission)
-                            }
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = "Lock to Vault", tint = Color.White)
+                        ViewerBarAction(Icons.Rounded.DeleteOutline, "Trash") {
+                            interactionTick++
+                            pendingSnapshotItem = item
+                            pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
+                            viewModel.moveItemToBin(item, hasMediaLocationPermission)
                         }
                     }
                 }
@@ -604,5 +625,23 @@ fun ViewerScreen(
                 interactionTick++
             }
         )
+    }
+}
+
+@Composable
+private fun ViewerBarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
     }
 }

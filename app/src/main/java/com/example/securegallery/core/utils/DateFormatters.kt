@@ -8,17 +8,30 @@ import java.util.Locale
 
 object DateFormatters {
 
-    private val headerDateFormatter = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault())
+    private val currentYearHeaderFormatter = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
+    private val olderYearHeaderFormatter = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.getDefault())
+    private val monthYearFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
     private val fullDateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.getDefault())
 
+    /**
+     * Today, Yesterday, Sat 12 Dec (current year), or Sat 12 Dec 2024 (older years).
+     */
     fun formatSectionHeader(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
         val date = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
         val today = LocalDate.now(zoneId)
-        return when (date) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> date.format(headerDateFormatter)
+        return when {
+            date == today -> "Today"
+            date == today.minusDays(1) -> "Yesterday"
+            date.year == today.year -> date.format(currentYearHeaderFormatter)
+            else -> date.format(olderYearHeaderFormatter)
         }
+    }
+
+    /**
+     * Compact Month + Year label for the fast-scroller bubble (e.g. "Dec 2026").
+     */
+    fun formatMonthYear(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+        return Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(monthYearFormatter)
     }
 
     fun formatDateKey(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalDate {
@@ -66,4 +79,3 @@ object DateFormatters {
         )
     }
 }
-
