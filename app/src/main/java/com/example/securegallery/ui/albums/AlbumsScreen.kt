@@ -146,28 +146,42 @@ fun AlbumsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Quick Smart Categories row
-            item(key = "categories_row", span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CategoryChip(Icons.Rounded.Favorite, "Favorites", favCount.size) {
-                        onOpenCategory("favorites", "Favorites")
+            // Google Photos–style 2×2 quick shortcut tiles
+            item(key = "categories_grid", span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CategoryTile(
+                            icon = Icons.Rounded.Favorite,
+                            label = "Favorites",
+                            count = favCount.size,
+                            modifier = Modifier.weight(1f)
+                        ) { onOpenCategory("favorites", "Favorites") }
+                        CategoryTile(
+                            icon = Icons.Rounded.Videocam,
+                            label = "Videos",
+                            count = videoCount.size,
+                            modifier = Modifier.weight(1f)
+                        ) { onOpenCategory("videos", "Videos") }
                     }
-                    CategoryChip(Icons.Rounded.Videocam, "Videos", videoCount.size) {
-                        onOpenCategory("videos", "Videos")
-                    }
-                    CategoryChip(Icons.Rounded.PhotoCamera, "Camera", cameraCount.size) {
-                        onOpenCategory("camera", "Camera")
-                    }
-                    CategoryChip(Icons.Rounded.Screenshot, "Screenshots", screenshotCount.size) {
-                        onOpenCategory("screenshots", "Screenshots")
-                    }
-                    CategoryChip(Icons.Rounded.Download, "Downloads", downloadCount.size) {
-                        onOpenCategory("downloads", "Downloads")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CategoryTile(
+                            icon = Icons.Rounded.PhotoCamera,
+                            label = "Camera",
+                            count = cameraCount.size,
+                            modifier = Modifier.weight(1f)
+                        ) { onOpenCategory("camera", "Camera") }
+                        CategoryTile(
+                            icon = Icons.Rounded.Screenshot,
+                            label = "Screenshots",
+                            count = screenshotCount.size,
+                            modifier = Modifier.weight(1f)
+                        ) { onOpenCategory("screenshots", "Screenshots") }
                     }
                 }
             }
@@ -240,30 +254,46 @@ fun AlbumsScreen(
 }
 
 @Composable
-private fun CategoryChip(
+private fun CategoryTile(
     icon: ImageVector,
     label: String,
     count: Int,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 2.dp
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Column {
-                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     "$count",
                     style = MaterialTheme.typography.labelSmall,
@@ -466,7 +496,12 @@ fun AlbumDetailScreen(
 
     LaunchedEffect(uiState.pendingLock) {
         val pending = uiState.pendingLock ?: return@LaunchedEffect
-        deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        val launched = runCatching {
+            deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        }.isSuccess
+        if (!launched) {
+            viewModel.onDeleteRequestResult(false)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {

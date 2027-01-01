@@ -103,10 +103,24 @@ class BinRepository @Inject constructor(
         // On Android 11+ (API 30+), use the shared OS Trash so deleted items appear in
         // Google Photos Bin AND any other gallery app (and vice versa!).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val pendingIntent = MediaStore.createTrashRequest(resolver, originalUris, true)
+            // Only pass URIs that still exist in MediaStore so createTrashRequest never throws.
+            val existingPairs = originalUris.zip(originalIds).filter { (uri, _) ->
+                runCatching {
+                    resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                        ?.use { it.moveToFirst() } == true
+                }.getOrDefault(false)
+            }
+            if (existingPairs.isEmpty()) {
+                confirmMoveToBin(originalIds)
+                return@withContext PendingBinResult(emptyList(), originalIds, null, true)
+            }
+            val pendingIntent = runCatching {
+                MediaStore.createTrashRequest(resolver, existingPairs.map { it.first }, true)
+            }.getOrNull() ?: return@withContext PendingBinResult(emptyList(), emptyList(), null, false)
+
             return@withContext PendingBinResult(
                 stagedBinIds = emptyList(),
-                stagedOriginalIds = originalIds,
+                stagedOriginalIds = existingPairs.map { it.second },
                 deleteIntentSender = pendingIntent.intentSender,
                 deletedImmediately = false
             )

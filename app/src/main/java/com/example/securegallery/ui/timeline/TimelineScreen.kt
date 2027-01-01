@@ -121,7 +121,12 @@ fun TimelineScreen(
 
     LaunchedEffect(uiState.pendingDelete) {
         val pending = uiState.pendingDelete ?: return@LaunchedEffect
-        deleteRequestLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        val launched = runCatching {
+            deleteRequestLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        }.isSuccess
+        if (!launched) {
+            viewModel.onDeleteRequestResult(false)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -140,15 +145,12 @@ fun TimelineScreen(
                     if (selectionMode) {
                         Text("${uiState.selectedIds.size} selected")
                     } else {
-                        Column {
-                            Text("Photos", fontWeight = FontWeight.SemiBold)
-                            if (totalCount > 0) {
-                                Text(
-                                    text = "$totalCount items",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Gallery",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 },

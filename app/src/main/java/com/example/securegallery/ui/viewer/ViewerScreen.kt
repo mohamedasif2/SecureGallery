@@ -175,7 +175,12 @@ fun ViewerScreen(
 
     LaunchedEffect(uiState.pendingDeleteIntent) {
         val sender = uiState.pendingDeleteIntent ?: return@LaunchedEffect
-        deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        val launched = runCatching {
+            deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }.isSuccess
+        if (!launched) {
+            viewModel.onDeleteRequestResult(false)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -322,7 +327,10 @@ fun ViewerScreen(
         } else if (visibleMedia.isNotEmpty() || fallbackItem?.id !in deletingItemIds) {
             HorizontalPager(
                 state = pagerState,
-                key = { page -> visibleMedia.getOrNull(page)?.id ?: fallbackItem?.id ?: page },
+                key = { page ->
+                    val media = visibleMedia.getOrNull(page)
+                    if (media != null) "m_${media.id}" else "f_$page"
+                },
                 userScrollEnabled = currentImageScale <= 1.02f && deletingOverlayItem == null,
                 modifier = Modifier
                     .fillMaxSize()
@@ -440,20 +448,25 @@ fun ViewerScreen(
             }
         }
 
-        // Translucent overlay Bottom Bar
+        // Google Photos–style floating rounded pill Bottom Bar
         AnimatedVisibility(
             visible = showChrome && currentItem != null,
             enter = fadeIn(animationSpec = tween(180)),
             exit = fadeOut(animationSpec = tween(300)),
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             currentItem?.let { item ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .navigationBarsPadding()
-                        .padding(vertical = 8.dp),
+                        .background(
+                            color = Color(0xCC1E1F22),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

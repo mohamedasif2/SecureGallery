@@ -190,7 +190,28 @@ class VaultRepository @Inject constructor(
 
         // Now ask MediaStore to delete the originals safely.
         return@withContext if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val pendingIntent = MediaStore.createDeleteRequest(resolver, originalUris)
+            val existingUris = originalUris.filter { uri ->
+                runCatching {
+                    resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                        ?.use { it.moveToFirst() } == true
+                }.getOrDefault(false)
+            }
+            if (existingUris.isEmpty()) {
+                confirmLockCompleted(stagedOriginalIds)
+                return@withContext PendingLockResult(
+                    stagedVaultIds = stagedVaultIds,
+                    stagedOriginalIds = stagedOriginalIds,
+                    deleteIntentSender = null,
+                    deletedImmediately = true
+                )
+            }
+            val pendingIntent = runCatching {
+                MediaStore.createDeleteRequest(resolver, existingUris)
+            }.getOrNull()
+            if (pendingIntent == null) {
+                rollbackStagedLock(stagedVaultIds)
+                throw IllegalStateException("Could not request removal of original file.")
+            }
             PendingLockResult(
                 stagedVaultIds = stagedVaultIds,
                 stagedOriginalIds = stagedOriginalIds,

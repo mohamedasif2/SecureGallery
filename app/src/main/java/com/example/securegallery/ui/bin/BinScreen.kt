@@ -76,7 +76,12 @@ fun BinScreen(
 
     LaunchedEffect(uiState.pendingIntentSender) {
         val sender = uiState.pendingIntentSender ?: return@LaunchedEffect
-        intentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        val launched = runCatching {
+            intentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }.isSuccess
+        if (!launched) {
+            viewModel.onSystemActionResult(false)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
