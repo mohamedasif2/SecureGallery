@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -109,9 +110,15 @@ fun ViewerScreen(
     var favoriteOverride by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
     var currentImageScale by remember { mutableFloatStateOf(1f) }
 
+    // Snapshot captured BEFORE the OS delete/hide dialog opens so we always animate
+    // the exact deleted item zooming out and slide in the exact previous photo.
+    var pendingSnapshotItem by remember { mutableStateOf<MediaItem?>(null) }
+    var pendingSnapshotIndex by remember { mutableIntStateOf(-1) }
+
     // Simultaneous zoom-out + previous-photo slide-in overlay state
     var deletingOverlayItem by remember { mutableStateOf<MediaItem?>(null) }
     var deletingItemIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var isAnimatingDelete by remember { mutableStateOf(false) }
     val overlayScale = remember { Animatable(1f) }
     val overlayAlpha = remember { Animatable(1f) }
     val incomingSlideOffset = remember { Animatable(0f) }
@@ -148,11 +155,8 @@ fun ViewerScreen(
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (showChrome) {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            }
+            if (showChrome) controller.show(WindowInsetsCompat.Type.systemBars())
+            else controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             val w = context.findActivity()?.window
@@ -166,7 +170,12 @@ fun ViewerScreen(
     val deleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        viewModel.onDeleteRequestResult(result.resultCode == Activity.RESULT_OK)
+        val accepted = result.resultCode == Activity.RESULT_OK
+        if (!accepted) {
+            pendingSnapshotItem = null
+            pendingSnapshotIndex = -1
+        }
+        viewModel.onDeleteRequestResult(accepted)
     }
 
     LaunchedEffect(initialMediaId) {
@@ -179,6 +188,8 @@ fun ViewerScreen(
             deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
         }.isSuccess
         if (!launched) {
+            pendingSnapshotItem = null
+            pendingSnapshotIndex = -1
             viewModel.onDeleteRequestResult(false)
         }
     }
@@ -195,7 +206,7 @@ fun ViewerScreen(
         }
     }
 
-    val pageCount = if (visibleMedia.isNotEmpty()) visibleMedia.size else if (fallbackItem != null) 1 else 0
+    val pageCount = if (visibleMedia.isNotEmpty()) visibleMedia.size else if (fallbackItem != null && fallbackItem?.id !in deletingItemIds) 1 else 0
     val pagerState = rememberPagerState(pageCount = { pageCount.coerceAtLeast(1) })
 
     LaunchedEffect(pagerState.currentPage) {
@@ -206,62 +217,88 @@ fun ViewerScreen(
         if (!scrolledToInitial && visibleMedia.isNotEmpty()) {
             val idx = visibleMedia.indexOfFirst { it.id == initialMediaId }
             if (idx >= 0) {
-                pagerState.scrollToPage(idx)
+                runCatching { pagerState.scrollToPage(idx) }
             }
             scrolledToInitial = true
         }
     }
 
-    // Simultaneous smooth ZOOM-OUT of deleted photo + SLIDE-IN of previous photo!
+    // Run simultaneous zoom-out + previous-photo slide-in in an INDEPENDENT coroutine scope
+    // so calling viewModel.clearDeletedItemEvent() can NEVER cancel the animation!
     LaunchedEffect(uiState.deletedItemId) {
         val deletedId = uiState.deletedItemId ?: return@LaunchedEffect
-        val currentIdx = allMedia.indexOfFirst { it.id == deletedId }
-        val snapshotItem = if (currentIdx >= 0) allMedia[currentIdx] else fallbackItem
+        val snapshotItem = pendingSnapshotItem
+            ?: allMedia.firstOrNull { it.id == deletedId }
+            ?: fallbackItem
+        val snapshotIdx = if (pendingSnapshotIndex >= 0) {
+            pendingSnapshotIndex
+        } else {
+            allMedia.indexOfFirst { it.id == deletedId }
+        }
+        pendingSnapshotItem = null
+        pendingSnapshotIndex = -1
 
-        // Mark deleted item hidden from pager immediately so ExoPlayer stops touching it.
-        deletingItemIds = deletingItemIds + deletedId
-        deletingOverlayItem = snapshotItem
+        // Clear event BEFORE launching the animation on `scope` (never cancels animation).
         viewModel.clearDeletedItemEvent()
 
-        val remaining = allMedia.filterNot { it.id in deletingItemIds }
-        if (remaining.isEmpty()) {
-            overlayScale.snapTo(1f)
-            overlayAlpha.snapTo(1f)
-            launch { overlayScale.animateTo(0.55f, tween(280, easing = FastOutSlowInEasing)) }
-            overlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
-            deletingOverlayItem = null
-            onBack()
-            return@LaunchedEffect
-        }
+        val updatedHidden = deletingItemIds + deletedId
+        deletingItemIds = updatedHidden
+        val remaining = allMedia.filterNot { it.id in updatedHidden }
 
-        // Target previous photo smoothly (or index 0 if the very first item was deleted).
-        val targetIdx = if (currentIdx > 0) (currentIdx - 1).coerceIn(0, remaining.lastIndex) else 0
-        pagerState.scrollToPage(targetIdx)
+        scope.launch {
+            isAnimatingDelete = true
+            deletingOverlayItem = snapshotItem
+            try {
+                overlayScale.snapTo(1f)
+                overlayAlpha.snapTo(1f)
 
-        // Reset animation tracks and run zoom-out + slide-in SIMULTANEOUSLY!
-        overlayScale.snapTo(1f)
-        overlayAlpha.snapTo(1f)
-        incomingSlideOffset.snapTo(-screenWidthPx * 0.28f)
+                if (remaining.isEmpty()) {
+                    val sJob = launch {
+                        overlayScale.animateTo(0.55f, tween(280, easing = FastOutSlowInEasing))
+                    }
+                    val aJob = launch {
+                        overlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+                    }
+                    sJob.join()
+                    aJob.join()
+                    onBack()
+                    return@launch
+                }
 
-        val scaleJob = launch {
-            overlayScale.animateTo(0.55f, animationSpec = tween(280, easing = FastOutSlowInEasing))
+                // Jump pager safely to the previous photo (or index 0 if the first item was deleted).
+                val targetIdx = if (snapshotIdx > 0) {
+                    (snapshotIdx - 1).coerceIn(0, remaining.lastIndex)
+                } else {
+                    0
+                }
+                incomingSlideOffset.snapTo(-screenWidthPx * 0.28f)
+                runCatching { pagerState.scrollToPage(targetIdx) }
+
+                // Simultaneously zoom out the deleted photo AND slide in the previous photo!
+                val scaleJob = launch {
+                    overlayScale.animateTo(0.55f, tween(280, easing = FastOutSlowInEasing))
+                }
+                val alphaJob = launch {
+                    overlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+                }
+                val slideJob = launch {
+                    incomingSlideOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            stiffness = Spring.StiffnessMediumLow,
+                            dampingRatio = Spring.DampingRatioNoBouncy
+                        )
+                    )
+                }
+                scaleJob.join()
+                alphaJob.join()
+                slideJob.join()
+            } finally {
+                incomingSlideOffset.snapTo(0f)
+                deletingOverlayItem = null
+                isAnimatingDelete = false
+            }
         }
-        val alphaJob = launch {
-            overlayAlpha.animateTo(0f, animationSpec = tween(280, easing = FastOutSlowInEasing))
-        }
-        val slideJob = launch {
-            incomingSlideOffset.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    stiffness = Spring.StiffnessMediumLow,
-                    dampingRatio = Spring.DampingRatioNoBouncy
-                )
-            )
-        }
-        scaleJob.join()
-        alphaJob.join()
-        slideJob.join()
-        deletingOverlayItem = null
     }
 
     // Slideshow auto-advance
@@ -269,7 +306,7 @@ fun ViewerScreen(
         while (slideshowPlaying && pageCount > 1) {
             delay(3_000L)
             val next = (pagerState.currentPage + 1) % pageCount
-            pagerState.animateScrollToPage(next)
+            runCatching { pagerState.animateScrollToPage(next) }
         }
     }
 
@@ -288,8 +325,8 @@ fun ViewerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = backgroundAlpha))
-            .pointerInput(currentImageScale) {
-                if (currentImageScale > 1.02f) return@pointerInput
+            .pointerInput(currentImageScale, isAnimatingDelete) {
+                if (currentImageScale > 1.02f || isAnimatingDelete) return@pointerInput
                 detectVerticalDragGestures(
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
@@ -318,20 +355,19 @@ fun ViewerScreen(
                 )
             }
     ) {
-        // Edge-to-edge media pager (slides in smoothly from left simultaneously with delete zoom-out!)
-        if (visibleMedia.isEmpty() && fallbackItem == null) {
+        if (pageCount == 0 && deletingOverlayItem == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = Color.White
             )
-        } else if (visibleMedia.isNotEmpty() || fallbackItem?.id !in deletingItemIds) {
+        } else if (pageCount > 0) {
             HorizontalPager(
                 state = pagerState,
                 key = { page ->
                     val media = visibleMedia.getOrNull(page)
                     if (media != null) "m_${media.id}" else "f_$page"
                 },
-                userScrollEnabled = currentImageScale <= 1.02f && deletingOverlayItem == null,
+                userScrollEnabled = currentImageScale <= 1.02f && !isAnimatingDelete,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -341,7 +377,8 @@ fun ViewerScreen(
                         scaleY = dragScale
                     }
             ) { page ->
-                val item = visibleMedia.getOrNull(page) ?: fallbackItem ?: return@HorizontalPager
+                val item = visibleMedia.getOrNull(page) ?: fallbackItem?.takeUnless { it.id in deletingItemIds }
+                    ?: return@HorizontalPager
                 if (item.isVideo) {
                     Box(
                         modifier = Modifier
@@ -351,7 +388,7 @@ fun ViewerScreen(
                                 indication = null
                             ) { toggleChrome() }
                     ) {
-                        if (page == pagerState.currentPage && deletingOverlayItem == null) {
+                        if (page == pagerState.currentPage && !isAnimatingDelete && item.id != pendingSnapshotItem?.id) {
                             VideoPlayerView(uri = Uri.parse(item.uri), autoPlay = true)
                         } else {
                             ZoomableImage(
@@ -376,9 +413,9 @@ fun ViewerScreen(
             }
         }
 
-        // Deleted item zooming out & fading smoothly on top while previous photo slides in underneath!
+        // Deleted item zooming out & fading smoothly on top while previous photo slides in!
         deletingOverlayItem?.let { outgoing ->
-            val req = remember(outgoing.uri) {
+            val req = remember(outgoing.id) {
                 ImageRequest.Builder(context)
                     .data(Uri.parse(outgoing.uri))
                     .size(Size(512, 512))
@@ -464,7 +501,7 @@ fun ViewerScreen(
                         .fillMaxWidth()
                         .background(
                             color = Color(0xCC1E1F22),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+                            shape = RoundedCornerShape(999.dp)
                         )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -478,7 +515,7 @@ fun ViewerScreen(
                                 putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share")) }
                         }
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
@@ -505,7 +542,7 @@ fun ViewerScreen(
                             tint = if (isCurrentFavorite) Color(0xFFFB7185) else Color.White
                         )
                     }
-                    if (uiState.isLocking) {
+                    if (uiState.isLocking || isAnimatingDelete) {
                         CircularProgressIndicator(
                             color = Color.White,
                             strokeWidth = 2.dp,
@@ -515,6 +552,9 @@ fun ViewerScreen(
                         IconButton(
                             onClick = {
                                 interactionTick++
+                                // Snapshot item & index BEFORE OS dialog opens so animation is always exact!
+                                pendingSnapshotItem = item
+                                pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
                                 viewModel.moveItemToBin(item, hasMediaLocationPermission)
                             }
                         ) {
@@ -523,6 +563,8 @@ fun ViewerScreen(
                         IconButton(
                             onClick = {
                                 interactionTick++
+                                pendingSnapshotItem = item
+                                pendingSnapshotIndex = visibleMedia.indexOfFirst { it.id == item.id }
                                 viewModel.lockItem(item, hasMediaLocationPermission)
                             }
                         ) {
@@ -538,7 +580,7 @@ fun ViewerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (showChrome) 64.dp else 12.dp)
+                .padding(bottom = if (showChrome) 76.dp else 12.dp)
         )
     }
 
